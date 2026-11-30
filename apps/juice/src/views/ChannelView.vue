@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CommPill from '@/components/CommPill.vue'
 import CommandPanel from '@/components/CommandPanel.vue'
 import FlagTable from '@/components/FlagTable.vue'
-import JuiceGlass from '@/components/JuiceGlass.vue'
+import JuiceBattery from '@/components/JuiceBattery.vue'
 import LineChart, { type Line } from '@/components/LineChart.vue'
 import { api, type Command, type MsgType, type Series, type StatusSnapshot } from '@/lib/api'
 import {
@@ -89,7 +89,7 @@ const classNames: Record<MsgType, string> = {
 }
 const classIds = (t: MsgType) => ({ vi: 0x200, pt: 0x220, acc: 0x240, status: 0x260 })[t] + props.node
 
-const glassMode = computed(() => {
+const batteryMode = computed(() => {
   const c = channel.value
   if (!c || !c.vi) return c?.sensor_health === 'fault' ? 'fault' : 'empty'
   if (c.sensor_health === 'fault') return 'fault'
@@ -123,7 +123,7 @@ const glassMode = computed(() => {
       </div>
 
       <section class="panel readouts">
-        <JuiceGlass :level="Math.abs((channel.vi?.current_ma ?? 0) / 1000) / limit" :mode="glassMode" :size="70" />
+        <JuiceBattery :level="Math.abs((channel.vi?.current_ma ?? 0) / 1000) / limit" :mode="batteryMode" :size="70" />
         <div class="stat" :class="{ stale: channel.classes.vi.stale }">
           <span class="k">Voltage</span><span class="v num">{{ volts(channel.vi?.voltage_mv) }}<small>V</small></span>
         </div>

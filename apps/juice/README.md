@@ -22,11 +22,12 @@ Two parts:
 ## Flavors
 
 The dashboard comes in Orange, Grape, Lime, Fruit punch and Blue raspberry,
-in light or dark (the swatch at the top right). Each channel is a glass of
-juice: it fills with the charging current as a share of the 6 A limit,
-bubbles rise while charging and sink while discharging, a stale reading goes
-flat, and charging over the limit foams over the rim. The glass is about
-current, not state of charge: Juice doesn't know a battery's state of charge.
+in light or dark (the swatch at the top right). Each channel is a battery
+that's also a juice box, with terminal posts and a straw: it fills with the
+charging current as a share of the 6 A limit, bubbles rise while charging and
+sink while discharging, a stale reading goes flat, and charging over the limit
+foams over the top. The fill is about current, not state of charge: Juice
+doesn't know a battery's state of charge.
 
 ## Developing without hardware
 

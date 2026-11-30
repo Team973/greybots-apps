@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { Channel } from '@/lib/api'
 import { age, ampHours, amps, celsius, directionText, volts, watts, wattHours } from '@/lib/format'
 import CommPill from './CommPill.vue'
-import JuiceGlass from './JuiceGlass.vue'
+import JuiceBattery from './JuiceBattery.vue'
 
 const props = defineProps<{ channel: Channel; limitA: number }>()
 const c = computed(() => props.channel)
@@ -16,7 +16,7 @@ const currentA = computed(() => (c.value.vi ? c.value.vi.current_ma / 1000 : 0))
 const level = computed(() => Math.abs(currentA.value) / props.limitA)
 const over = computed(() => !viStale.value && currentA.value > props.limitA)
 
-const glassMode = computed(() => {
+const batteryMode = computed(() => {
   const ch = c.value
   if (ch.comm === 'missing' || !ch.vi) return ch.sensor_health === 'fault' ? 'fault' : 'empty'
   if (ch.sensor_health === 'fault') return 'fault'
@@ -50,8 +50,8 @@ const tone = computed(() => {
     </header>
 
     <div class="body">
-      <div class="glass-col">
-        <JuiceGlass :level="level" :mode="glassMode" :size="58" />
+      <div class="battery-col">
+        <JuiceBattery :level="level" :mode="batteryMode" :size="58" />
         <div class="flow num" :class="{ over }" :title="`Current vs ${limitA} A limit`">
           <template v-if="c.vi">{{ Math.abs(currentA).toFixed(1) }}/{{ limitA }} A</template>
           <template v-else>&nbsp;</template>
@@ -160,7 +160,7 @@ header {
   gap: 14px;
   align-items: center;
 }
-.glass-col {
+.battery-col {
   display: grid;
   justify-items: center;
   gap: 2px;
