@@ -1,0 +1,15 @@
+# Installed by install.sh, which fills in @USER@ and @SERVICE_DIR@.
+[Unit]
+Description=Juice battery charging monitor
+Wants=juice-can.service
+After=network.target juice-can.service
+
+[Service]
+User=@USER@
+StateDirectory=juice
+ExecStart=@SERVICE_DIR@/.venv/bin/juice run -c /etc/juice/juice.toml
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+# Brings up the RS485/CAN HAT's interface at 500 kbit/s once the mcp251x
+# driver has created it. Restarts from bus-off after 100 ms.
+[Unit]
+Description=Juice CAN interface (can0, 500 kbit/s)
+BindsTo=sys-subsystem-net-devices-can0.device
+After=sys-subsystem-net-devices-can0.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/sbin/ip link set can0 down
+ExecStart=/usr/sbin/ip link set can0 up type can bitrate 500000 restart-ms 100
+ExecStartPost=/usr/sbin/ip link set can0 txqueuelen 1000
+ExecStop=/usr/sbin/ip link set can0 down
+
+[Install]
+WantedBy=multi-user.target
