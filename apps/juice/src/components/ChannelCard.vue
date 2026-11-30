@@ -52,7 +52,7 @@ const tone = computed(() => {
     <div class="body">
       <div class="glass-col">
         <JuiceGlass :level="level" :mode="glassMode" :size="58" />
-        <div class="flow num" :class="{ over }" :title="`Current as a share of the ${limitA} A limit`">
+        <div class="flow num" :class="{ over }" :title="`Current vs ${limitA} A limit`">
           <template v-if="c.vi">{{ Math.abs(currentA).toFixed(1) }}/{{ limitA }} A</template>
           <template v-else>&nbsp;</template>
         </div>
@@ -60,7 +60,7 @@ const tone = computed(() => {
 
       <div v-if="c.comm === 'missing'" class="empty-msg">
         <strong>No juice yet</strong>
-        <span class="muted small">Expected, but nothing heard from node {{ c.node_id }}.</span>
+        <span class="muted small">Never heard from</span>
       </div>
       <div v-else class="readouts">
         <div class="big" :class="{ stale: viStale }">
@@ -75,7 +75,7 @@ const tone = computed(() => {
         </div>
         <div class="minor" :class="{ stale: ptStale }">
           <span><span class="num">{{ watts(c.pt?.power_mw) }}</span> W</span>
-          <span title="INA745 sensor die temperature, not the battery's temperature">
+          <span title="INA745 die temperature">
             Sensor <span class="num">{{ celsius(c.pt?.temp_dc) }}</span> °C
           </span>
         </div>

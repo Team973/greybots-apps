@@ -46,30 +46,27 @@ async function send() {
 <template>
   <dialog ref="dialog" class="panel" @close="emit('close')" @cancel.prevent="emit('close')">
     <form method="dialog" @submit.prevent="send">
-      <h2>Reset accumulators on {{ channel.label }} (node {{ channel.node_id }})?</h2>
-      <p>
-        This sets the board’s charge and energy counters back to zero. Right now they read
-        <strong class="num">{{ ampHours(channel.acc?.charge_uah) }} Ah</strong> and
-        <strong class="num">{{ wattHours(channel.acc?.energy_mwh) }} Wh</strong>. The reset and these values go in the
-        log; the history stays.
+      <h2>Reset {{ channel.label }} (node {{ channel.node_id }}) accumulators?</h2>
+      <p class="num">
+        Now <strong>{{ ampHours(channel.acc?.charge_uah) }} Ah</strong> · <strong>{{ wattHours(channel.acc?.energy_mwh) }} Wh</strong>
       </p>
       <label class="field">
-        <span>Your name</span>
+        <span>Name</span>
         <input v-model="operator" autocomplete="name" placeholder="Optional" />
       </label>
       <label class="field">
-        <span>Why</span>
-        <input v-model="reason" placeholder="e.g. new battery on the charger" maxlength="200" />
+        <span>Reason</span>
+        <input v-model="reason" placeholder="Optional" maxlength="200" />
       </label>
       <label class="field">
-        <span>Type the node ID ({{ channel.node_id }}) to confirm</span>
+        <span>Type {{ channel.node_id }} to confirm</span>
         <input v-model="confirm" inputmode="numeric" autocomplete="off" required />
       </label>
       <p v-if="error" class="error-text">{{ error }}</p>
       <div class="row actions">
         <button type="button" @click="emit('close')">Cancel</button>
         <button type="submit" class="danger" :disabled="busy || confirm.trim() !== String(channel.node_id)">
-          Reset node {{ channel.node_id }}
+          Reset
         </button>
       </div>
     </form>

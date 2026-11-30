@@ -82,13 +82,12 @@ function toggle(n: number) {
   <div class="page">
     <div class="page-head">
       <h1>History</h1>
-      <p class="muted">Compare channels, or export the recorded telemetry.</p>
     </div>
 
     <section class="panel">
       <div class="row controls">
         <label class="field">
-          <span>Measurement</span>
+          <span>Show</span>
           <select v-model="metric">
             <option v-for="x in metrics" :key="x.field" :value="x.field">{{ x.label }} ({{ x.unit }})</option>
           </select>
@@ -112,10 +111,6 @@ function toggle(n: number) {
       </div>
       <p v-if="error" class="error-text">{{ error }}</p>
       <LineChart :lines="lines" :y-label="m.unit" :from-ms="toMs - range" :to-ms="toMs" :height="380" />
-      <p class="muted small">
-        Points are averages over short buckets. The CSV has every recorded frame: UTC timestamps, raw payloads, and
-        signed values in V, A, W, °C, Ah and Wh (positive current = charging).
-      </p>
     </section>
   </div>
 </template>

@@ -103,7 +103,7 @@ const glassMode = computed(() => {
     <RouterLink to="/" class="small back">← All channels</RouterLink>
 
     <div v-if="!channel" class="panel">
-      <p v-if="live.snapshot">Node {{ node }} isn’t expected and hasn’t been heard from. Add it on the Commission page.</p>
+      <p v-if="live.snapshot">Node {{ node }} isn’t configured.</p>
       <p v-else>Loading…</p>
     </div>
 
@@ -119,8 +119,7 @@ const glassMode = computed(() => {
       </div>
 
       <div v-if="channel.duplicate_suspected" class="notice crit spaced">
-        Status frames from node {{ channel.node_id }} arrive about every {{ channel.observed_status_period_ms }} ms
-        instead of 1000 ms. Two boards may have the same node ID: check the address jumpers (see Commission).
+        Possible duplicate node ID: status every {{ channel.observed_status_period_ms }} ms (expected 1000).
       </div>
 
       <section class="panel readouts">
@@ -130,14 +129,12 @@ const glassMode = computed(() => {
         </div>
         <div class="stat" :class="{ stale: channel.classes.vi.stale }">
           <span class="k">Current</span><span class="v num">{{ amps(channel.vi?.current_ma) }}<small>A</small></span>
-          <span class="muted small">+ charging, − discharging</span>
         </div>
         <div class="stat" :class="{ stale: channel.classes.pt.stale }">
           <span class="k">Power</span><span class="v num">{{ watts(channel.pt?.power_mw) }}<small>W</small></span>
         </div>
-        <div class="stat" :class="{ stale: channel.classes.pt.stale }">
+        <div class="stat" :class="{ stale: channel.classes.pt.stale }" title="INA745 die temperature">
           <span class="k">Sensor temp</span><span class="v num">{{ celsius(channel.pt?.temp_dc) }}<small>°C</small></span>
-          <span class="muted small">INA745 die, not the battery</span>
         </div>
         <div class="stat" :class="{ stale: channel.classes.acc.stale }">
           <span class="k">Charge since reset</span><span class="v num">{{ ampHours(channel.acc?.charge_uah) }}<small>Ah</small></span>
@@ -199,7 +196,7 @@ const glassMode = computed(() => {
           </div>
           <dl class="facts spaced">
             <dt>Status cadence</dt>
-            <dd>{{ channel.observed_status_period_ms ? `${channel.observed_status_period_ms} ms (expected ~1000)` : '—' }}</dd>
+            <dd>{{ channel.observed_status_period_ms ? `${channel.observed_status_period_ms} ms` : '—' }}</dd>
             <dt>Frame oddities</dt>
             <dd>{{ channel.quality.length ? channel.quality.join(', ') : 'none' }}</dd>
           </dl>
@@ -225,7 +222,7 @@ const glassMode = computed(() => {
               <span v-if="channel.status.unknown_app_bits" class="pill warn">unknown bits {{ hex(channel.status.unknown_app_bits, 2) }}</span>
             </dd>
             <dt>Firmware</dt>
-            <dd>{{ channel.firmware }}<span v-if="channel.firmware_mismatch" class="pill warn">not the expected version</span></dd>
+            <dd>{{ channel.firmware }} <span v-if="channel.firmware_mismatch" class="pill warn">unexpected</span></dd>
           </dl>
           <div class="grid-2 spaced">
             <div>
@@ -243,7 +240,7 @@ const glassMode = computed(() => {
       <div class="grid-2 spaced">
         <section class="panel">
           <h2>Command log</h2>
-          <p v-if="!commands.length" class="muted">No commands sent to this node yet.</p>
+          <p v-if="!commands.length" class="muted">None yet.</p>
           <div v-else class="table-wrap">
             <table class="data">
               <thead>
@@ -276,7 +273,7 @@ const glassMode = computed(() => {
 
         <section class="panel">
           <h2>Status changes</h2>
-          <p v-if="!statusHistory.length" class="muted">None recorded yet.</p>
+          <p v-if="!statusHistory.length" class="muted">None yet.</p>
           <div v-else class="table-wrap">
             <table class="data">
               <thead>

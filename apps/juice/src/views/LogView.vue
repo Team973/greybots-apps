@@ -40,12 +40,11 @@ const counts = computed(() => live.snapshot?.counts)
   <div class="page">
     <div class="page-head">
       <h1>Log</h1>
-      <p class="muted">Alerts, system events, every command sent, and frames that didn’t fit the protocol.</p>
     </div>
 
     <section class="panel">
       <h2>Active alerts</h2>
-      <p v-if="!alerts.length" class="muted">Nothing to worry about. Everything’s fresh.</p>
+      <p v-if="!alerts.length" class="muted">None. Everything’s fresh.</p>
       <AlertList v-else :alerts="alerts" />
     </section>
 
@@ -81,7 +80,7 @@ const counts = computed(() => live.snapshot?.counts)
                 <th>When</th>
                 <th>Level</th>
                 <th>Node</th>
-                <th>What happened</th>
+                <th>Event</th>
               </tr>
             </thead>
             <tbody>
@@ -104,7 +103,7 @@ const counts = computed(() => live.snapshot?.counts)
       </template>
 
       <div v-else-if="tab === 'commands'" class="table-wrap">
-        <p v-if="!commands.length" class="muted">No commands sent yet.</p>
+        <p v-if="!commands.length" class="muted">None yet.</p>
         <table v-else class="data">
           <thead>
             <tr>
@@ -140,9 +139,8 @@ const counts = computed(() => live.snapshot?.counts)
 
       <div v-else class="table-wrap">
         <p v-if="counts" class="muted small">
-          Since startup: {{ counts.malformed }} malformed, {{ counts.unknown }} unknown ID,
-          {{ counts.foreign_command }} command frames from another sender. Storage is rate-limited, so a flood is
-          counted in full but only sampled here.
+          Since startup: {{ counts.malformed }} malformed · {{ counts.unknown }} unknown ID ·
+          {{ counts.foreign_command }} from another sender
         </p>
         <p v-if="!frames.length" class="muted">None recorded.</p>
         <table v-else class="data">

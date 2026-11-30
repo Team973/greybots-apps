@@ -86,18 +86,18 @@ async function confirm(n: number, seen: boolean) {
 
 // The bring-up checklist, ticked per browser.
 const checklist = [
-  { id: 'iface', text: 'The HAT shows up as can0 and the System page says mcp251x, 500 kbit/s, no problems.' },
-  { id: 'wiring', text: 'CAN_H/CAN_L polarity is right on every drop, and the bus is one daisy chain.' },
-  { id: 'term', text: 'About 60 Ω across CAN_H and CAN_L with power off (one 120 Ω terminator at each end; check the HAT’s own).' },
-  { id: 'power', text: '+5V_CAN is within the transceiver’s range at the farthest board, with every board connected.' },
-  { id: 'iso', text: 'CAN_GND and BAT_GND are still isolated on every board.' },
-  { id: 'one', text: 'One board at a time: it appears here at the node ID its jumpers set, and Identify blinks it.' },
-  { id: 'map', text: 'Every node’s label names its charger slot, and no two boards share an ID.' },
-  { id: 'all', text: 'With all boards powered, all 12 expected nodes are online.' },
-  { id: 'dmm', text: 'Voltage matches a trusted meter; current matches a trusted clamp/shunt at zero and while charging.' },
-  { id: 'sign', text: 'Every board reads positive current while charging.' },
-  { id: 'reset', text: 'A reset zeroes the accumulators, and they only reset when commanded.' },
-  { id: 'period', text: 'A sample-period change shows up in the observed cadence.' }
+  { id: 'iface', text: 'System page: mcp251x, 500 kbit/s, no problems' },
+  { id: 'wiring', text: 'CAN_H/CAN_L polarity correct; one daisy chain' },
+  { id: 'term', text: '≈60 Ω across CAN_H–CAN_L, power off' },
+  { id: 'power', text: '+5V_CAN in range at the farthest board' },
+  { id: 'iso', text: 'CAN_GND isolated from BAT_GND on every board' },
+  { id: 'one', text: 'Each board alone: right node ID, Identify blinks it' },
+  { id: 'map', text: 'Every node labeled; no shared IDs' },
+  { id: 'all', text: 'All 12 nodes online' },
+  { id: 'dmm', text: 'Voltage and current match a reference meter' },
+  { id: 'sign', text: 'Current positive while charging' },
+  { id: 'reset', text: 'Reset zeroes the accumulators' },
+  { id: 'period', text: 'Sample-period change shows in the cadence' }
 ]
 function readChecks(): Record<string, boolean> {
   try {
@@ -122,13 +122,11 @@ const done = computed(() => checklist.filter((c) => checks.value[c.id]).length)
   <div class="page">
     <div class="page-head">
       <h1>Commission</h1>
-      <p class="muted">Match node IDs to charger slots and check every board, one at a time.</p>
     </div>
 
     <section class="panel">
       <div class="row head">
         <h2>Nodes</h2>
-        <span class="muted small">Node IDs come from each board’s PA0–PA3 jumpers (open = 1), read at power-up.</span>
         <button class="primary save" :disabled="!dirty || saving" @click="save">Save labels</button>
       </div>
       <p v-if="message" class="small">{{ message }}</p>
@@ -138,7 +136,7 @@ const done = computed(() => checklist.filter((c) => checks.value[c.id]).length)
           <thead>
             <tr>
               <th>Node</th>
-              <th>Charger slot label</th>
+              <th>Charger slot</th>
               <th>Expected</th>
               <th>Heard</th>
               <th class="right">Current</th>
@@ -161,7 +159,7 @@ const done = computed(() => checklist.filter((c) => checks.value[c.id]).length)
               <td><input v-model="draft[n].expected" type="checkbox" :aria-label="`Node ${n} expected`" /></td>
               <td>
                 <CommPill v-if="byNode[n]" :comm="byNode[n].comm" />
-                <span v-else class="muted small">not heard</span>
+                <span v-else class="muted">—</span>
                 <span v-if="byNode[n]?.duplicate_suspected" class="pill crit">Duplicate ID?</span>
               </td>
               <td class="right num">
@@ -195,18 +193,12 @@ const done = computed(() => checklist.filter((c) => checks.value[c.id]).length)
           </tbody>
         </table>
       </div>
-      <p class="muted small">
-        A board reading negative current while it’s charging is wired or assembled backwards: positive is charging.
-        Two boards on one ID can’t be told apart on the bus; Juice flags it when status frames arrive twice as often
-        as they should.
-      </p>
     </section>
 
     <section class="panel">
       <div class="row head">
         <h2>Bring-up checklist</h2>
         <span class="pill" :class="done === checklist.length ? 'ok' : 'juice'">{{ done }}/{{ checklist.length }}</span>
-        <span class="muted small">Ticks are remembered in this browser only.</span>
       </div>
       <ul class="checklist">
         <li v-for="c in checklist" :key="c.id">
@@ -229,6 +221,9 @@ const done = computed(() => checklist.filter((c) => checks.value[c.id]).length)
 }
 tr.dim td {
   opacity: 0.55;
+}
+td {
+  vertical-align: middle !important;
 }
 input.clash {
   border-color: var(--crit);

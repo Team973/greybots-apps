@@ -30,7 +30,7 @@ const tally = computed(() => {
     </div>
 
     <div v-if="!snap" class="panel loading">
-      <p v-if="!live.connected">Squeezing… waiting for the Juice service.</p>
+      <p v-if="!live.connected">Waiting for the Juice service…</p>
       <p v-else>Loading…</p>
     </div>
 
@@ -42,12 +42,6 @@ const tally = computed(() => {
       <section class="grid" aria-label="Channels">
         <ChannelCard v-for="c in channels" :key="c.node_id" :channel="c" :limit-a="snap.current_limit_a" />
       </section>
-
-      <p class="muted small footnote">
-        The glass shows current as a share of the {{ snap.current_limit_a }} A limit. “Since reset” counts charge and
-        energy since that board’s accumulators were last reset; it isn’t the battery’s state of charge. Sensor
-        temperature is the INA745 chip’s, not the battery’s.
-      </p>
     </template>
   </div>
 </template>
@@ -64,9 +58,5 @@ const tally = computed(() => {
 }
 .loading p {
   margin: 0;
-}
-.footnote {
-  margin-top: 16px;
-  max-width: 70ch;
 }
 </style>

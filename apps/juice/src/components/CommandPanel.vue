@@ -41,26 +41,22 @@ const periodValid = computed(() => Number.isInteger(period.value) && period.valu
 <template>
   <div class="commands">
     <div class="cmd">
-      <div>
-        <h3>Identify</h3>
-        <p class="muted small">Blinks this board’s LED, to find it on the bench.</p>
-      </div>
+      <h3>Identify</h3>
       <div class="row">
         <label class="field inline">
-          <span>Seconds</span>
+          <span>s</span>
           <input v-model.number="identifyS" type="number" min="1" max="30" step="1" />
         </label>
-        <button class="primary" :disabled="busy || identifyS < 1 || identifyS > 30" @click="identify">Blink LED</button>
+        <button class="primary" :disabled="busy || identifyS < 1 || identifyS > 30" @click="identify">Blink</button>
       </div>
     </div>
 
     <div class="cmd">
       <div>
         <h3>Sample period</h3>
-        <p class="muted small">
-          How often voltage, current, power and temperature are sent (100–10000 ms).
-          Requested: <strong class="num">{{ channel.requested_period_ms ?? 'not set by this Pi' }}{{ channel.requested_period_ms ? ' ms' : '' }}</strong>
-          · Observed: <strong class="num">{{ channel.observed_period_ms ? `${channel.observed_period_ms} ms` : '—' }}</strong>
+        <p class="muted small num">
+          Requested {{ channel.requested_period_ms ? `${channel.requested_period_ms} ms` : '—' }} · observed
+          {{ channel.observed_period_ms ? `${channel.observed_period_ms} ms` : '—' }}
         </p>
       </div>
       <div class="row">
@@ -73,10 +69,7 @@ const periodValid = computed(() => Number.isInteger(period.value) && period.valu
     </div>
 
     <div class="cmd">
-      <div>
-        <h3>Reset accumulators</h3>
-        <p class="muted small">Zeroes charge and energy “since reset”. Never automatic; always logged.</p>
-      </div>
+      <h3>Reset accumulators</h3>
       <div class="row">
         <button class="danger" :disabled="busy" @click="resetOpen = true">Reset…</button>
       </div>
@@ -94,8 +87,8 @@ const periodValid = computed(() => Number.isInteger(period.value) && period.valu
       </div>
       <p v-if="last.detail" class="small">{{ last.detail }}</p>
       <div v-if="last.name === 'identify' && last.outcome === 'awaiting_visual'" class="row">
-        <span class="small">Is the LED on this board blinking?</span>
-        <button class="primary" @click="confirmSeen(true)">Yes, I see it</button>
+        <span class="small">LED blinking?</span>
+        <button class="primary" @click="confirmSeen(true)">Yes</button>
         <button @click="confirmSeen(false)">No</button>
       </div>
     </div>

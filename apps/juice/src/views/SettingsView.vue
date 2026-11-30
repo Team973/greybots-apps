@@ -31,7 +31,7 @@ async function save() {
     const s = await api.saveSettings(body)
     const { channels: _channels, ...rest } = s
     form.value = rest
-    message.value = 'Saved. Alerts use the new values now.'
+    message.value = 'Saved.'
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -44,73 +44,62 @@ async function save() {
   <div class="page">
     <div class="page-head">
       <h1>Settings</h1>
-      <p class="muted">Alert thresholds and timeouts, shared by everyone using this station.</p>
     </div>
 
     <section class="panel">
       <h2>You</h2>
       <label class="field narrow">
         <span>Your name</span>
-        <input v-model="operator" autocomplete="name" placeholder="Goes in the command log with what you send" />
+        <input v-model="operator" autocomplete="name" placeholder="For the command log" />
       </label>
-      <p class="muted small">Remembered in this browser only.</p>
     </section>
 
     <form v-if="form" class="panel" @submit.prevent="save">
       <h2>Alerts</h2>
       <div class="fields">
         <label class="field">
-          <span>Charging current limit (A)</span>
+          <span>Current limit (A)</span>
           <input v-model.number="form.current_limit_a" type="number" step="0.1" min="0.1" max="40" required />
-          <small>The competition limit is 6 A. Also the top of the glass.</small>
         </label>
         <label class="field">
-          <span>Hold time before alerting (s)</span>
+          <span>Alert delay (s)</span>
           <input v-model.number="form.alert_debounce_s" type="number" step="0.5" min="0" max="600" required />
-          <small>A threshold must stay crossed this long, so one noisy sample doesn’t alert.</small>
         </label>
         <label class="field">
-          <span>Low voltage alert (V)</span>
+          <span>Low voltage (V)</span>
           <input v-model.number="form.voltage_min_v" type="number" step="0.1" min="0" max="30" placeholder="Off" />
-          <small>Off until the team agrees on a battery/charger profile.</small>
         </label>
         <label class="field">
-          <span>High voltage alert (V)</span>
+          <span>High voltage (V)</span>
           <input v-model.number="form.voltage_max_v" type="number" step="0.1" min="0" max="30" placeholder="Off" />
-          <small>These are operational alerts, not a battery-health diagnosis.</small>
         </label>
         <label class="field">
           <span>Expected firmware</span>
-          <input v-model="form.expected_firmware" placeholder="1.0" pattern="\d+\.\d+" />
-          <small>Boards reporting anything else get flagged. Blank turns it off.</small>
+          <input v-model="form.expected_firmware" placeholder="Off" pattern="\d+\.\d+" />
         </label>
         <label class="field">
-          <span>Idle band (mA)</span>
+          <span>Idle band (± mA)</span>
           <input v-model.number="form.idle_deadband_ma" type="number" step="10" min="0" max="5000" required />
-          <small>Current within ± this reads as idle rather than charging or discharging.</small>
         </label>
       </div>
 
       <h2 class="spaced">Timeouts</h2>
       <div class="fields">
         <label class="field">
-          <span>Fast telemetry stale after (sample periods)</span>
+          <span>V/I stale after (periods)</span>
           <input v-model.number="form.fast_stale_periods" type="number" step="0.5" min="2" max="50" required />
-          <small>Voltage/current and power/temperature, at the board’s sample period.</small>
         </label>
         <label class="field">
-          <span>…but never sooner than (ms)</span>
+          <span>V/I stale minimum (ms)</span>
           <input v-model.number="form.fast_stale_min_ms" type="number" step="100" min="100" max="60000" required />
         </label>
         <label class="field">
-          <span>Accumulator and status stale after (ms)</span>
+          <span>Charge/status stale after (ms)</span>
           <input v-model.number="form.slow_stale_ms" type="number" step="500" min="1500" max="60000" required />
-          <small>These arrive about once a second.</small>
         </label>
         <label class="field">
           <span>Discovery window (s)</span>
           <input v-model.number="form.discovery_window_s" type="number" step="1" min="1" max="120" required />
-          <small>How long after startup before an expected node counts as missing.</small>
         </label>
       </div>
 
@@ -119,10 +108,6 @@ async function save() {
       <div class="row">
         <button class="primary" type="submit" :disabled="saving">Save settings</button>
       </div>
-      <p class="muted small">
-        Channel labels and which nodes are expected are on the Commission page. The CAN interface, database and
-        recording rate are in the service’s config file (see deploy/README.md).
-      </p>
     </form>
     <p v-else-if="error" class="panel error-text">{{ error }}</p>
   </div>
@@ -133,9 +118,6 @@ async function save() {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 16px;
-}
-.field small {
-  font-size: 0.78rem;
 }
 .narrow {
   max-width: 360px;
