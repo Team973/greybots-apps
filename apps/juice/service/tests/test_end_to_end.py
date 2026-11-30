@@ -42,10 +42,13 @@ def test_simulated_installation(tmp_path):
         assert ch[9]["sensor_health"] == "fault"
         assert ch[11]["comm"] == "missing"
 
-        state = wait_for(lambda: (s := client.get("/api/state").json()) and any(a["code"] == "node_missing" for a in s["alerts"]) and s)
-        codes = {(a["code"], a["node_id"]) for a in state["alerts"]}
-        assert ("node_missing", 11) in codes
-        assert ("app_sensor_fault", 9) in codes
+        # Alerts are re-evaluated every 250 ms, so wait for them rather than
+        # reading them in the same instant as the telemetry above.
+        def alert_codes():
+            return {(a["code"], a["node_id"]) for a in client.get("/api/state").json()["alerts"]}
+
+        wait_for(lambda: {("node_missing", 11), ("app_sensor_fault", 9)} <= alert_codes())
+        assert ("node_missing", 9) not in alert_codes()
 
         # Identify, then confirm by eye.
         r = client.post("/api/nodes/2/identify", json={"duration_ms": 2000, "operator": "test"})
