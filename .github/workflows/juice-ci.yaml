@@ -1,0 +1,36 @@
+name: Juice CI
+
+on:
+  pull_request:
+    paths:
+      - 'apps/juice/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/juice-ci.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/juice/**'
+
+jobs:
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build:juice
+
+  service:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/juice/service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - run: uv run pytest

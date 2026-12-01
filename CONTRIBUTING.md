@@ -60,6 +60,7 @@ Run these from the repo root before opening a PR:
 | Workshop | `npm run type-check:workshop` | `npm run build:workshop` | — |
 | Hub | `npm run type-check:hub` | `npm run build:hub` | — |
 | Diagnostics | `npm run type-check:diagnostics` | `npm run build:diagnostics` | `npm run test:diagnostics` |
+| Juice | `npm run type-check:juice` | `npm run build:juice` | `cd apps/juice/service && uv run pytest` |
 
 A change to `packages/common` can break every app, so type-check all of
 them.
@@ -91,6 +92,7 @@ to `main`:
 - **Preflight, Workshop, Hub CI:** `npm ci` and the app's build (which
   type-checks).
 - **Diagnostics CI:** unit tests and the installer build.
+- **Juice CI:** the dashboard build and the service's tests (Python, with uv).
 - GreyScout has no CI workflow yet, so run its checks yourself.
 
 ## Deploys and releases
@@ -101,6 +103,8 @@ to `main`:
   depends on, so a change that doesn't touch an app doesn't rebuild it.
   If an app gets a new dependency outside its own folder, add the path
   there.
+- **Juice** isn't deployed by CI: it runs on the charging station's Pi and
+  is updated there (see `apps/juice/deploy/README.md`).
 - **Diagnostics** is released by running the **Diagnostics release**
   workflow by hand (Actions → Diagnostics release → Run workflow). It builds
   every platform and tags the commit only when all of it passes.

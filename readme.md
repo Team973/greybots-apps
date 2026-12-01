@@ -6,6 +6,7 @@ npm-workspaces monorepo:
 - `apps/preflight`: Preflight, the offline-first pit crew app (see `apps/preflight/docs/architecture.md`)
 - `apps/workshop`: Workshop, the shop management app: tickets, session plans, and milestones (see `apps/workshop/README.md`)
 - `apps/diagnostics`: Greybots Diagnostics, the robot diagnostics desktop app for Windows, Linux and macOS (see `apps/diagnostics/docs/design.md`)
+- `apps/juice`: Juice, the battery charging monitor that runs on a Raspberry Pi at the charging station (see `apps/juice/README.md`)
 - `apps/hub`: the launcher for all the apps
 - `packages/common`: shared Vue components, styles, and the Supabase client
 - `supabase/`: the shared Supabase project
@@ -46,6 +47,12 @@ To start Greybots Diagnostics (a desktop app) in development mode, or build an i
 ```bash
 npm run dev:diagnostics
 npm run dist:diagnostics
+```
+
+To work on Juice without hardware, run its service against simulated boards and the dashboard's dev server (see `apps/juice/README.md`):
+```bash
+cd apps/juice/service && uv run juice sim
+npm run dev:juice
 ```
 
 To format the code:

@@ -1,0 +1,19 @@
+{
+  "name": "greybots-juice",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "run-p type-check \"build-only {@}\" --",
+    "preview": "vite preview",
+    "build-only": "vite build",
+    "type-check": "vue-tsc --build --force",
+    "format": "prettier --write src/"
+  },
+  "dependencies": {
+    "chart.js": "^4.4.7",
+    "vue": "^3.4.29",
+    "vue-router": "^4.3.3"
+  }
+}

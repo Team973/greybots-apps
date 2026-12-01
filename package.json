@@ -30,7 +30,10 @@
     "build:diagnostics": "npm run build -w apps/diagnostics",
     "type-check:diagnostics": "npm run type-check -w apps/diagnostics",
     "test:diagnostics": "npm run test -w apps/diagnostics",
-    "dist:diagnostics": "npm run dist -w apps/diagnostics"
+    "dist:diagnostics": "npm run dist -w apps/diagnostics",
+    "dev:juice": "npm run dev -w apps/juice",
+    "build:juice": "npm run build -w apps/juice",
+    "type-check:juice": "npm run type-check -w apps/juice"
   },
   "devDependencies": {
     "@rushstack/eslint-patch": "^1.8.0",

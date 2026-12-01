@@ -1,0 +1,35 @@
+# Juice install config. Copy to /etc/juice/juice.toml on the Pi (the
+# installer does this) and adjust. Everything here has a default.
+
+[can]
+interface = "socketcan"
+channel = "can0"
+bitrate = 500000            # checked against the interface, not set by Juice
+# The RS485/CAN HAT's crystal: 12 MHz on current boards, 8 MHz on older
+# ones. Read the marking on the crystal. Juice checks it against the
+# controller clock the driver reports.
+expected_oscillator_hz = 12000000
+
+[http]
+host = "0.0.0.0"
+port = 8973
+# ui_dir = "/opt/juice/dist"   # the built dashboard; defaults to apps/juice/dist
+
+[storage]
+path = "/var/lib/juice/juice.db"
+record_period_ms = 1000     # at most one frame per class per node per period; 0 = every frame
+retention_days = 14         # telemetry samples; commands and events are kept
+
+# Starting operator settings. Once someone saves settings in the dashboard,
+# the saved ones win.
+[settings]
+current_limit_a = 6.0
+# voltage_min_v = 11.5
+# voltage_max_v = 15.0
+alert_debounce_s = 3.0
+expected_firmware = "1.0"
+
+# Channel labels: which charger slot each node ID is on. Leave out to set
+# them on the Commissioning page.
+# [settings.channels.0]
+# label = "Slot 1"
