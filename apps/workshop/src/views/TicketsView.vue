@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import NewTicketDialog from '@/components/NewTicketDialog.vue';
 import TicketRow from '@/components/TicketRow.vue';
 import { errorMessage } from '@/lib/db';
-import { fetchTickets, isInterested, type Ticket } from '@/lib/tickets';
+import { fetchTickets, ticketMatches, type Ticket } from '@/lib/tickets';
 import { useAuthStore } from '@/stores/auth-store';
 import { useDirectoryStore } from '@/stores/directory-store';
 
@@ -51,19 +51,9 @@ watch([status, milestone, component, person, search], () => {
   router.replace({ query: next });
 });
 
-const shown = computed(() => {
-  const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return tickets.value.filter((t) => {
-    if (milestone.value === 'none' ? t.milestone_id : milestone.value && t.milestone_id !== milestone.value) return false;
-    if (component.value && !t.component_ids.includes(component.value)) return false;
-    if (person.value === 'unassigned' ? t.owner_id || t.assignee_ids.length : person.value && !isInterested(t, person.value)) return false;
-    if (words.length) {
-      const text = `#${t.number} ${t.title} ${t.description}`.toLowerCase();
-      if (!words.every((w) => text.includes(w))) return false;
-    }
-    return true;
-  });
-});
+const shown = computed(() =>
+  tickets.value.filter((t) => ticketMatches(t, { milestone: milestone.value, component: component.value, person: person.value, search: search.value }))
+);
 
 function onCreated(ticket: Ticket) {
   router.push(`/tickets/${ticket.number}`);

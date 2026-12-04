@@ -124,7 +124,7 @@ const remove = () => run(() => deleteChart(editingId.value!));
 <template>
   <div class="page">
     <header class="page-header">
-      <h1>Dashboard</h1>
+      <h1>Reports</h1>
       <button v-if="auth.isLead" class="button primary" @click="openChart(null)">Add chart</button>
       <p class="hint">Burnup charts across milestones and components.</p>
     </header>

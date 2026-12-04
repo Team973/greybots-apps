@@ -23,10 +23,11 @@ async function signOut() {
 const pages: { to: string; label: string; lead?: boolean }[] = [
   { to: '/', label: 'My tasks' },
   { to: '/tickets', label: 'Tickets' },
+  { to: '/board', label: 'Board' },
   { to: '/sessions', label: 'Sessions' },
   { to: '/checklists', label: 'Checklists' },
   { to: '/milestones', label: 'Milestones' },
-  { to: '/dashboard', label: 'Dashboard' },
+  { to: '/reports', label: 'Reports' },
   { to: '/setup', label: 'Setup', lead: true },
   { to: '/people', label: 'People', lead: true }
 ];

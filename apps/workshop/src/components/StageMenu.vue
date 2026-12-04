@@ -5,7 +5,9 @@ import type { StageChoice, TicketStatus } from '@/lib/tickets';
 // The ticket's stage as a pill in its colour. With choices, clicking it opens
 // a menu of only the stages it can move to; clicking anywhere else (or Escape)
 // closes it without changing anything. Without choices it's just the pill.
-const props = defineProps<{ status: TicketStatus; label: string; choices: StageChoice[] }>();
+// `compact` is a small "Move" button instead (on the board, where the column
+// already says the stage).
+const props = withDefaults(defineProps<{ status: TicketStatus; label: string; choices: StageChoice[]; compact?: boolean }>(), { compact: false });
 const emit = defineEmits<{ pick: [to: TicketStatus] }>();
 
 const open = ref(false);
@@ -48,7 +50,7 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div ref="root" class="stage-menu" :class="`stage-${props.status}`" @keydown="onKeydown">
+  <div ref="root" class="stage-menu" :class="[`stage-${props.status}`, { compact }]" @keydown="onKeydown">
     <button
       v-if="choices.length"
       ref="button"
@@ -56,12 +58,12 @@ function onKeydown(event: KeyboardEvent) {
       class="pill"
       aria-haspopup="menu"
       :aria-expanded="open"
-      :aria-label="`Stage: ${label}. Change stage`"
+      :aria-label="compact ? `Move from ${label}` : `Stage: ${label}. Change stage`"
       @click="open = !open"
     >
-      {{ label }}<span class="caret" aria-hidden="true">▾</span>
+      {{ compact ? 'Move' : label }}<span class="caret" aria-hidden="true">▾</span>
     </button>
-    <span v-else class="pill static">{{ label }}</span>
+    <span v-else-if="!compact" class="pill static">{{ label }}</span>
 
     <div v-if="open" class="menu" role="menu" :aria-label="`Move from ${label} to`">
       <button
@@ -111,6 +113,14 @@ function onKeydown(event: KeyboardEvent) {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+}
+
+.compact .pill {
+  gap: 4px;
+  padding: 2px 10px;
+  border-width: 1px;
+  font-size: 0.8rem;
+  font-weight: 500;
 }
 
 .pill.static {

@@ -14,7 +14,7 @@ import {
   fetchStageHistory,
   fetchTicket,
   isOverdue,
-  nextStages,
+  stageChoicesFor,
   reopenTicket,
   statusLabels,
   updateTicketFields,
@@ -152,6 +152,9 @@ function save(changes: Partial<TicketDraft>) {
     .then(async () => {
       ticket.value = await updateTicketFields(ticket.value!, changes);
       if (changes.status) await loadHistory(ticket.value);
+      // Moving to In progress puts it on the current or next shop session's
+      // plan (in the database), so the Shop sessions list changes too.
+      if (changes.status === 'in_progress') await loadExtras(ticket.value);
     })
     .catch((e) => {
       error.value = errorMessage(e);
@@ -186,13 +189,7 @@ function saveAndClose(changes: Partial<TicketDraft>) {
 // The stage dropdown (in the header) offers only where the ticket can go next.
 // Members move an open ticket between stages; closing (which opens the close
 // dialog, to say why) and reopening are for leads and admins.
-const stageChoices = computed(() => {
-  const t = ticket.value;
-  if (!t) return [];
-  if (t.status === 'closed') return auth.isLead ? nextStages('closed') : [];
-  if (!auth.isMember) return [];
-  return nextStages(t.status).filter((c) => c.to !== 'closed' || auth.isLead);
-});
+const stageChoices = computed(() => (ticket.value ? stageChoicesFor(ticket.value, auth) : []));
 const stageLabel = computed(() => {
   const t = ticket.value;
   if (!t) return '';
