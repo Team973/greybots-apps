@@ -26,6 +26,8 @@
     "dev:workshop": "npm run dev -w apps/workshop",
     "build:workshop": "npm run build -w apps/workshop",
     "type-check:workshop": "npm run type-check -w apps/workshop",
+    "test:workshop": "npm run test -w apps/workshop",
+    "workshop": "node apps/workshop/cli/workshop.mjs",
     "dev:diagnostics": "npm run dev -w apps/diagnostics",
     "build:diagnostics": "npm run build -w apps/diagnostics",
     "type-check:diagnostics": "npm run type-check -w apps/diagnostics",
