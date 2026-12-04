@@ -5,18 +5,19 @@ import AppDialog from '@greybots/common/components/AppDialog.vue';
 import BurnupChart from '@/components/BurnupChart.vue';
 import ForecastSettingsFields from '@/components/ForecastSettingsFields.vue';
 import NewTicketDialog from '@/components/NewTicketDialog.vue';
-import TicketRow from '@/components/TicketRow.vue';
+import KanbanBoard from '@/components/KanbanBoard.vue';
 import { errorMessage } from '@/lib/db';
 import { formatDate } from '@/lib/dates';
 import { burnup, draftColumns, forecastDraft, forecastDraftProblem, milestoneProgress, type ForecastDraft } from '@/lib/milestones';
 import { fetchForecastSessions, type Session } from '@/lib/sessions';
-import { fetchTickets, moveTickets, type Ticket } from '@/lib/tickets';
+import { boardOrder, fetchTickets, moveTickets, type Ticket } from '@/lib/tickets';
 import { useAuthStore } from '@/stores/auth-store';
 import { useDirectoryStore } from '@/stores/directory-store';
 
-// One milestone: its progress and burnup, and its tickets. Leads and admins
-// edit it, close it, pick which burnup forecasts everyone sees, and move
-// tickets to other milestones (tick some, then pick where they go).
+// One milestone: its progress and burnup, and its tickets as a Kanban board
+// (as on the Board page: members move cards between stages). Leads and
+// admins edit it, close it, pick which burnup forecasts everyone sees, and
+// move open tickets to other milestones (tick some, then pick where they go).
 const auth = useAuthStore();
 const directory = useDirectoryStore();
 const route = useRoute();
@@ -44,8 +45,14 @@ watch(() => route.params.id, load, { immediate: true });
 
 const progress = computed(() => milestoneProgress(tickets.value));
 const chart = computed(() => (milestone.value ? burnup(tickets.value, milestone.value, sessions.value) : null));
-const open = computed(() => tickets.value.filter((t) => t.status !== 'closed').sort((a, b) => (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999')));
-const closed = computed(() => tickets.value.filter((t) => t.status === 'closed'));
+const open = computed(() => tickets.value.filter((t) => t.status !== 'closed'));
+
+// A card moved on the board (its stage changed). Progress and the burnup
+// follow, since they're worked out from the tickets.
+function replace(ticket: Ticket) {
+  tickets.value = tickets.value.map((t) => (t.id === ticket.id ? ticket : t));
+  if (ticket.status === 'closed' && selected.value.has(ticket.id)) toggle(ticket.id);
+}
 
 // --- Moving tickets ---
 const selected = ref<Set<string>>(new Set());
@@ -160,8 +167,8 @@ const creating = ref(false);
 
       <section class="panel">
         <div class="panel-header">
-          <h2>Open tickets ({{ open.length }})</h2>
-          <label v-if="auth.isLead && open.length" class="select-all"><input type="checkbox" :checked="allSelected" @change="toggleAll" /> Select all</label>
+          <h2>Tickets ({{ tickets.length }})</h2>
+          <label v-if="auth.isLead && open.length" class="select-all"><input type="checkbox" :checked="allSelected" @change="toggleAll" /> Select all open</label>
         </div>
         <div v-if="auth.isLead && selected.size" class="move-bar">
           <span>{{ selected.size }} selected. Move to</span>
@@ -172,22 +179,22 @@ const creating = ref(false);
           </select>
           <button class="button small primary" :disabled="busy || !destination" @click="moveSelected">Move</button>
         </div>
-        <ul v-if="open.length" class="ticket-list">
-          <li v-for="ticket in open" :key="ticket.id" class="selectable">
-            <input v-if="auth.isLead" type="checkbox" :checked="selected.has(ticket.id)" :aria-label="`Select #${ticket.number}`" @change="toggle(ticket.id)" />
-            <ul class="row-wrap"><TicketRow :ticket="ticket" /></ul>
-          </li>
-        </ul>
-        <p v-else-if="loaded" class="empty">No open tickets.</p>
-      </section>
-
-      <section v-if="closed.length" class="panel">
-        <details>
-          <summary><h2>Closed ({{ closed.length }})</h2></summary>
-          <ul class="ticket-list closed-list">
-            <TicketRow v-for="ticket in closed" :key="ticket.id" :ticket="ticket" />
-          </ul>
-        </details>
+        <p v-if="!loaded" class="empty">Loading…</p>
+        <KanbanBoard v-else-if="tickets.length" :tickets="tickets" :order="boardOrder" @update="replace">
+          <!-- Leads tick open tickets to move them to another milestone. -->
+          <template v-if="auth.isLead" #card-select="{ ticket }">
+            <input
+              v-if="ticket.status !== 'closed'"
+              class="pick"
+              type="checkbox"
+              :checked="selected.has(ticket.id)"
+              :title="`Select #${ticket.number} to move it to another milestone`"
+              :aria-label="`Select #${ticket.number}`"
+              @change="toggle(ticket.id)"
+            />
+          </template>
+        </KanbanBoard>
+        <p v-else class="empty">No tickets in this milestone yet.</p>
       </section>
     </template>
 
@@ -274,43 +281,10 @@ const creating = ref(false);
   background: rgba(128, 128, 128, 0.12);
 }
 
-.ticket-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.closed-list {
-  margin-top: 8px;
-}
-
-.selectable {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.selectable input {
+.pick {
   width: 18px;
   height: 18px;
-  flex: none;
-}
-
-.row-wrap {
-  flex: 1;
-  min-width: 0;
   margin: 0;
-  padding: 0;
-}
-
-details summary {
   cursor: pointer;
-}
-
-details summary h2 {
-  display: inline;
 }
 </style>

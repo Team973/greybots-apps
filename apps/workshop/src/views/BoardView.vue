@@ -4,7 +4,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router';
 import KanbanBoard from '@/components/KanbanBoard.vue';
 import NewTicketDialog from '@/components/NewTicketDialog.vue';
 import { errorMessage } from '@/lib/db';
-import { fetchBoardTickets, ticketMatches, type Ticket } from '@/lib/tickets';
+import { boardOrder, fetchBoardTickets, ticketMatches, type Ticket } from '@/lib/tickets';
 import { useAuthStore } from '@/stores/auth-store';
 import { useDirectoryStore } from '@/stores/directory-store';
 
@@ -54,13 +54,6 @@ const shown = computed(() =>
   tickets.value.filter((t) => ticketMatches(t, { milestone: milestone.value, component: component.value, person: person.value, search: search.value }))
 );
 
-// Soonest due first (undated after), then oldest; Closed is newest closed first.
-function order(a: Ticket, b: Ticket): number {
-  if (a.status === 'closed') return (b.closed_at ?? '').localeCompare(a.closed_at ?? '');
-  if (a.due_date !== b.due_date) return !a.due_date ? 1 : !b.due_date ? -1 : a.due_date.localeCompare(b.due_date);
-  return a.number - b.number;
-}
-
 function replace(ticket: Ticket) {
   tickets.value = tickets.value.map((t) => (t.id === ticket.id ? ticket : t));
 }
@@ -98,7 +91,7 @@ function onCreated(ticket: Ticket) {
 
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>
     <p v-if="!loaded" class="empty">Loading…</p>
-    <KanbanBoard v-else :tickets="shown" :order="order" @update="replace">
+    <KanbanBoard v-else :tickets="shown" :order="boardOrder" @update="replace">
       <template #column-hint="{ column }">
         <p v-if="column === 'closed'" class="muted hint">The last {{ closedDays }} days. <RouterLink to="/tickets?status=closed">All closed</RouterLink></p>
       </template>

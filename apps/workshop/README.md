@@ -16,7 +16,7 @@ own role (`workshop_role`), managed from the shared People page.
 | Session (`/sessions/:id`) | everyone | A session's plan as a Kanban board (its stages stacked top to bottom), with the session's details in a sidebar (as on a ticket): leads click the shop boss to change it. Cards move between stages as on the Board, and keep the plan's order within each column. The plan starts from the previous session's unfinished tickets; leads add, remove, and reorder (↑/↓ within a column). Also its checklists; leads add them. |
 | Checklists | everyone | The team's checklist templates (members and above write and edit them, and archive old ones), and every checklist on a session that isn't signed off yet. |
 | Checklist (`/checklists/:id`) | everyone | A checklist on a session: tick off steps in any order (each shows who did it and when), hand steps to people, and sign it off. See below for who can do what. |
-| Milestones | everyone | Progress, burnup, and forecasts for each milestone; leads add, edit, and close them, move tickets between them, and pick which forecasts everyone sees. |
+| Milestones | everyone | Progress, burnup, and forecasts for each milestone, and its tickets as a Kanban board (as on the Board page, with every closed one in the Closed column); leads add, edit, and close them, move tickets between them (tick cards, then pick where they go), and pick which forecasts everyone sees. |
 | Reports | everyone | Burnup charts over any set of tickets (some milestones, some components, or both). Leads add, edit, reorder, and remove them. |
 | Setup | leads | The components tickets are tagged with. |
 | People | leads | The shared user management page. |

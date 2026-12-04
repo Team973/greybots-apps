@@ -12,7 +12,8 @@ import { useDirectoryStore } from '@/stores/directory-store';
 // and people. The card opens the ticket; it can be dragged to another column
 // (where the person is allowed to move it), and its Move menu does the same
 // without dragging (phones, keyboards). Pages add their own bits with slots:
-// `tags` goes with the card's chips (a session plan's "Carried over"), and
+// `select` goes at the top left, before the title (a checkbox to pick the
+// card, as on a milestone), `tags` goes with the card's chips (a session plan's "Carried over"), and
 // `actions` sits at the bottom, above the card's link, for buttons (a session
 // plan's reorder and remove).
 const props = defineProps<{ ticket: Ticket; choices: StageChoice[]; busy?: boolean }>();
@@ -54,6 +55,9 @@ function onDragEnd() {
     @dragend="onDragEnd"
   >
     <div class="top">
+      <div v-if="$slots.select" class="select">
+        <slot name="select" />
+      </div>
       <RouterLink :to="`/tickets/${ticket.number}`" class="title" draggable="false">
         <span class="number">#{{ ticket.number }}</span> {{ ticket.title }}
       </RouterLink>
@@ -130,6 +134,21 @@ function onDragEnd() {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+}
+
+/* Above the stretched link, so ticking it doesn't open the ticket. */
+.select {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-height: 1.5em;
+}
+
+/* A page can leave it empty for some cards (closed ones on a milestone). */
+.select:empty {
+  display: none;
 }
 
 .grip {
