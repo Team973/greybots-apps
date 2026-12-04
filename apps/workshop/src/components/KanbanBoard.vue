@@ -18,7 +18,8 @@ import { useAuthStore } from '@/stores/auth-store';
 // The page owns the tickets: the board shows them (sorted by `order` within
 // each column, or as given) and emits `update` with a ticket's new state as
 // it moves (straight away, then as saved, or back as it was if saving fails).
-// Slots: `card-tags` (chips) and `card-actions` (buttons) on each card,
+// Slots: `card-select` (top left), `card-tags` (chips) and `card-actions`
+// (buttons) on each card,
 // `column-hint` under a column's heading.
 //
 // `layout` is 'columns' (side by side, the usual board) or 'stacked' (the
@@ -144,6 +145,9 @@ function onDragEnd() {
             @dragstart="dragging = ticket"
             @dragend="onDragEnd"
           >
+            <template v-if="$slots['card-select']" #select>
+              <slot name="card-select" :ticket="ticket" />
+            </template>
             <template v-if="$slots['card-tags']" #tags>
               <slot name="card-tags" :ticket="ticket" />
             </template>

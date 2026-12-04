@@ -40,7 +40,7 @@ const router = createRouter({
     // To bring it back, restore this route and its link in NavBar.vue:
     // { path: '/part-sorter', name: 'part-sorter', component: () => import('@/views/PartSorterView.vue'), meta: { title: 'Part sorter', requiresAccess: true, wide: true } },
     { path: '/milestones', name: 'milestones', component: () => import('@/views/MilestonesView.vue'), meta: { title: 'Milestones', requiresAccess: true } },
-    { path: '/milestones/:id', name: 'milestone', component: () => import('@/views/MilestoneView.vue'), meta: { title: 'Milestone', requiresAccess: true } },
+    { path: '/milestones/:id', name: 'milestone', component: () => import('@/views/MilestoneView.vue'), meta: { title: 'Milestone', requiresAccess: true, wide: true } },
     { path: '/setup', name: 'setup', component: () => import('@/views/SetupView.vue'), meta: { title: 'Setup', requiresAccess: true, requiresLead: true } },
     { path: '/people', name: 'people', component: () => import('@/views/PeopleView.vue'), meta: { title: 'People', requiresAccess: true, requiresLead: true } },
     { path: '/login', name: 'login', component: LoginView, meta: { title: 'Sign in', guestOnly: true } },

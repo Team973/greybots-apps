@@ -157,6 +157,14 @@ export async function fetchBoardTickets(closedDays: number): Promise<Ticket[]> {
     return unwrap(await supabase.from('WorkshopTicket').select('*').or(`status.neq.closed,closed_at.gte.${since}`).order('number')) as Ticket[];
 }
 
+// How cards sit in a board column (the Board page, a milestone): soonest due
+// first (undated after), then oldest; closed ones newest closed first.
+export function boardOrder(a: Ticket, b: Ticket): number {
+    if (a.status === 'closed') return (b.closed_at ?? '').localeCompare(a.closed_at ?? '');
+    if (a.due_date !== b.due_date) return !a.due_date ? 1 : !b.due_date ? -1 : a.due_date.localeCompare(b.due_date);
+    return a.number - b.number;
+}
+
 // The filters on the ticket list and the board (kept in the URL there).
 export interface TicketListFilter {
     // A milestone's id, or 'none' for tickets without one.
