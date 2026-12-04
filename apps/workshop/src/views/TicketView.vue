@@ -4,6 +4,7 @@ import { RouterLink, useRoute } from 'vue-router';
 import CloseTicketDialog from '@/components/CloseTicketDialog.vue';
 import ComponentChips from '@/components/ComponentChips.vue';
 import EditableField from '@/components/EditableField.vue';
+import NewTicketDialog from '@/components/NewTicketDialog.vue';
 import PeoplePicker from '@/components/PeoplePicker.vue';
 import StageMenu from '@/components/StageMenu.vue';
 import { errorMessage, unwrap } from '@/lib/db';
@@ -46,9 +47,14 @@ const historyError = ref('');
 const loaded = ref(false);
 const error = ref('');
 const closing = ref(false);
+// Opening another ticket from this one (members and above). You stay here,
+// and a note links to the new one.
+const creating = ref(false);
+const created = ref<Ticket | null>(null);
 
 async function load() {
   error.value = '';
+  created.value = null;
   loaded.value = false;
   editing.value = null;
   try {
@@ -240,7 +246,13 @@ const when = (iso: string) => `${formatDate(iso)}, ${formatTime(iso)}`;
   <div class="page ticket-page">
     <div class="layout">
       <div class="main">
-        <RouterLink to="/tickets" class="back">← Tickets</RouterLink>
+        <div class="top-bar">
+          <RouterLink to="/tickets" class="back">← Tickets</RouterLink>
+          <button v-if="auth.isMember" type="button" class="button small" @click="creating = true">New ticket</button>
+        </div>
+        <p v-if="created" class="notice" role="status">
+          Opened <RouterLink :to="`/tickets/${created.number}`">#{{ created.number }} {{ created.title }}</RouterLink>.
+        </p>
         <p v-if="error" class="error-text">{{ error }}</p>
         <p v-if="!loaded" class="empty">Loading…</p>
         <p v-else-if="!ticket" class="empty">There's no ticket #{{ route.params.number }}.</p>
@@ -441,10 +453,32 @@ const when = (iso: string) => `${formatDate(iso)}, ${formatTime(iso)}`;
     </div>
 
     <CloseTicketDialog v-if="ticket" :open="closing" :ticket="ticket" @close="closing = false" @closed="onClosed" />
+    <!-- Starts with this ticket's milestone and components, as related work usually shares them. -->
+    <NewTicketDialog
+      :open="creating"
+      :preset="ticket ? { milestone_id: ticket.milestone_id, component_ids: [...ticket.component_ids] } : undefined"
+      @close="creating = false"
+      @created="created = $event"
+    />
   </div>
 </template>
 
 <style scoped>
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notice {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border-left: 4px solid var(--stage-in_progress);
+  background: color-mix(in srgb, var(--stage-in_progress) 12%, transparent);
+}
+
 /* The ticket in a centred middle column, its details on the right. */
 .layout {
   display: grid;
