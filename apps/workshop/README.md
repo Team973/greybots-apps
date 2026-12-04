@@ -10,13 +10,14 @@ own role (`workshop_role`), managed from the shared People page.
 | --- | --- | --- |
 | My tasks (`/`) | everyone | How many shop sessions are left before the team's next event, then the next shop session (your tickets in its plan, and its checklists), then your checklists with steps to do, then your other open tickets. |
 | Tickets | everyone | Every ticket, filterable by status, person, milestone, and component. Members and above open and edit them. |
+| Board | everyone | The open tickets as a Kanban board, a column per stage (To do, In progress, Overdue, and Closed in the last 14 days), with the same filters as Tickets. Drag a card to another column, or use its Move menu, to change its stage; only allowed moves are offered (members move open tickets, leads and admins also close and reopen, and closing asks why). |
 | Ticket (`/tickets/:number`) | everyone | One ticket, with its details in a sidebar. Members and above click a field to edit it (each change saves straight away). Leads add it to upcoming sessions' plans. Leads and admins close it (complete, duplicate, or won't do) or reopen it. No comments, on purpose. |
 | Sessions | everyone | The schedule as a calendar (7am to midnight, scrolling inside a fixed height), by week, three days, or month. Sessions are shop sessions (orange) or driver practice (blue). Its Key dates row holds the team's competition events and, in their own colour, key milestones (see below). The month view shows each day's highlights, most important first: competition, then key milestones, then sessions. Leads tap an empty day in the month view to add a key milestone, shop session, or driver practice to it; the week numbers (and day numbers) open that week. Leads add one-off or weekly sessions, drag to move them, and cancel them, and set each session's type and shop boss. |
 | Session (`/sessions/:id`) | everyone | A session's plan, with its details in a sidebar (as on a ticket): leads click the shop boss to change it. It starts from the previous session's unfinished tickets; leads add, remove, and reorder. Also its checklists; leads add them. |
 | Checklists | everyone | The team's checklist templates (members and above write and edit them, and archive old ones), and every checklist on a session that isn't signed off yet. |
 | Checklist (`/checklists/:id`) | everyone | A checklist on a session: tick off steps in any order (each shows who did it and when), hand steps to people, and sign it off. See below for who can do what. |
 | Milestones | everyone | Progress, burnup, and forecasts for each milestone; leads add, edit, and close them, move tickets between them, and pick which forecasts everyone sees. |
-| Dashboard | everyone | Burnup charts over any set of tickets (some milestones, some components, or both). Leads add, edit, reorder, and remove them. |
+| Reports | everyone | Burnup charts over any set of tickets (some milestones, some components, or both). Leads add, edit, reorder, and remove them. |
 | Setup | leads | The components tickets are tagged with. |
 | People | leads | The shared user management page. |
 
@@ -59,16 +60,27 @@ are ordinary `WorkshopSession` rows made when the series is, so each can be
 moved or cancelled on its own. "This and following" applies a change (or a
 cancellation) to the rest of the series from that session on.
 
+## In progress goes on the session plan
+
+Moving a ticket to In progress (on the ticket page, the board, or anywhere
+else, and opening one straight into In progress) puts it at the end of the
+plan for the shop session happening now, or the next one if none is; driver
+practice doesn't count. A database trigger does it
+(`20261203130000_workshop_in_progress_joins_session.sql`), so it works for
+members too, though only leads add to plans by hand. If it's already on that
+plan, or there's no shop session ahead, nothing changes. Moving it out of In
+progress leaves the plan alone.
+
 ## Burnups and forecasts
 
 A burnup has a scope line (tickets meant to get done, so not duplicates or
-won't-dos) and a done line. Each milestone has one, and the Dashboard holds
-more: each dashboard chart covers the tickets in **any** of its milestones and
+won't-dos) and a done line. Each milestone has one, and Reports holds
+more: each Reports chart covers the tickets in **any** of its milestones and
 tagged with **any** of its components (an empty list doesn't filter, so a
 chart with neither covers every ticket).
 
 Every burnup can show two forecasts. Leads turn either or both on (**Forecasts…**
-under a milestone's chart, or a dashboard chart's **Edit**), and everyone sees
+under a milestone's chart, or a Reports chart's **Edit**), and everyone sees
 the ones that are on. Each carries both lines forward and marks the date they
 meet:
 

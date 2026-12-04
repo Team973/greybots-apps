@@ -71,6 +71,15 @@ export function nextStages(status: TicketStatus): StageChoice[] {
     }
 }
 
+// The stages this person can move a ticket to. Members and above move an
+// open ticket between stages; closing (which asks why) and reopening are for
+// leads and admins. Observers move nothing.
+export function stageChoicesFor(ticket: Pick<Ticket, 'status'>, role: { isMember: boolean; isLead: boolean }): StageChoice[] {
+    if (ticket.status === 'closed') return role.isLead ? nextStages('closed') : [];
+    if (!role.isMember) return [];
+    return nextStages(ticket.status).filter((c) => c.to !== 'closed' || role.isLead);
+}
+
 export const closeReasons: { key: CloseReason; label: string; hint: string }[] = [
     { key: 'complete', label: 'Complete', hint: 'The work is done.' },
     { key: 'duplicate', label: 'Duplicate', hint: 'Another ticket covers it.' },
@@ -139,6 +148,36 @@ export async function fetchTickets(filter: TicketFilter = {}): Promise<Ticket[]>
     if (filter.milestoneId) query = query.eq('milestone_id', filter.milestoneId);
     if (filter.involving) query = query.or(`owner_id.eq.${filter.involving},assignee_ids.cs.{${filter.involving}}`);
     return unwrap(await query.order('number', { ascending: false })) as Ticket[];
+}
+
+// What the board shows: every ticket that isn't closed, and those closed in
+// the last `closedDays` days.
+export async function fetchBoardTickets(closedDays: number): Promise<Ticket[]> {
+    const since = new Date(Date.now() - closedDays * 86_400_000).toISOString();
+    return unwrap(await supabase.from('WorkshopTicket').select('*').or(`status.neq.closed,closed_at.gte.${since}`).order('number')) as Ticket[];
+}
+
+// The filters on the ticket list and the board (kept in the URL there).
+export interface TicketListFilter {
+    // A milestone's id, or 'none' for tickets without one.
+    milestone: string;
+    component: string;
+    // A person's id (owner or assignee), or 'unassigned'.
+    person: string;
+    // Words that must all appear in the number, title or description.
+    search: string;
+}
+
+export function ticketMatches(t: Ticket, filter: TicketListFilter): boolean {
+    if (filter.milestone === 'none' ? t.milestone_id : filter.milestone && t.milestone_id !== filter.milestone) return false;
+    if (filter.component && !t.component_ids.includes(filter.component)) return false;
+    if (filter.person === 'unassigned' ? t.owner_id || t.assignee_ids.length : filter.person && !isInterested(t, filter.person)) return false;
+    const words = filter.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) {
+        const text = `#${t.number} ${t.title} ${t.description}`.toLowerCase();
+        if (!words.every((w) => text.includes(w))) return false;
+    }
+    return true;
 }
 
 export async function fetchTicketsByIds(ids: string[]): Promise<Ticket[]> {

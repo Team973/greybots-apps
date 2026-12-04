@@ -2836,6 +2836,42 @@ $$;
 CREATE TRIGGER "workshop_ticket_stage_history" AFTER INSERT OR UPDATE OF "status" ON public."WorkshopTicket"
     FOR EACH ROW EXECUTE FUNCTION public.workshop_ticket_stage_history();
 
+-- A ticket moved to In progress goes on the plan for the shop session
+-- happening now, or the next one (20261203130000_workshop_in_progress_joins_session.sql).
+CREATE OR REPLACE FUNCTION public.workshop_plan_in_progress_ticket() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+DECLARE
+  target_session uuid;
+BEGIN
+  IF NEW."status" <> 'in_progress' OR (TG_OP = 'UPDATE' AND OLD."status" = 'in_progress') THEN
+    RETURN NULL;
+  END IF;
+
+  -- The same session My tasks shows: the shop session that hasn't ended yet
+  -- and starts first.
+  SELECT s."id" INTO target_session FROM public."WorkshopSession" s
+    WHERE s."kind" = 'shop' AND s."ends_at" > now()
+    ORDER BY s."starts_at" LIMIT 1;
+  IF target_session IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  INSERT INTO public."WorkshopSessionTicket" ("session_id", "ticket_id", "sort_order", "carried_over")
+    SELECT target_session, NEW."id", COALESCE(max(st."sort_order"), 0) + 1, false
+    FROM public."WorkshopSessionTicket" st WHERE st."session_id" = target_session
+    ON CONFLICT ("session_id", "ticket_id") DO NOTHING;
+  RETURN NULL;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.workshop_plan_in_progress_ticket() FROM PUBLIC;
+
+DROP TRIGGER IF EXISTS "workshop_plan_in_progress_ticket" ON public."WorkshopTicket";
+CREATE TRIGGER "workshop_plan_in_progress_ticket" AFTER INSERT OR UPDATE OF "status" ON public."WorkshopTicket"
+    FOR EACH ROW EXECUTE FUNCTION public.workshop_plan_in_progress_ticket();
+
 -- ---------------------------------------------------------------------------
 -- Shop sessions and their plans
 -- ---------------------------------------------------------------------------
