@@ -151,6 +151,28 @@ Design, results and trade-offs: [docs/part-sorter-design.md](docs/part-sorter-de
 - **Parts tracker / inventory.** Still to be designed (see also #89, pit
   inventory in Preflight).
 
+## Command line (opening tickets in bulk)
+
+`cli/workshop.mjs` opens a batch of tickets at once, all with the same
+milestone, owner, components and so on, instead of one New ticket dialog per
+ticket. It signs in with your greybots-apps account, so the database's rules
+apply as in the app (members and above open tickets, and you're recorded as
+the creator). The session is kept in `~/.greybots/workshop-cli-session.json`
+until `logout`. Run it from the repo root:
+
+```sh
+npm run workshop -- login            # once; asks for your email and password
+npm run workshop -- tickets create --prefix "Inventory: "   --milestone "Season Preparation" --owner "Caden Jenkins" --component Assembly   --description "Success criteria: inventory updated in the inventory document"   shafts belts wire gears "bespoke parts (nutstrip, bearing blocks, etc)"
+```
+
+It shows what it will open and asks first (`--yes` skips that, `--dry-run`
+stops there). Titles can also come from a file of notes with `--file tasks.txt`
+(or `--file -` for stdin): one per line, with `- ` bullets and `1. ` numbering
+dropped. Names match ignoring case, and a unique part of one is enough. Also
+`tickets list` (with `--milestone`, `--person`, `--component`, `--search`,
+`--status`), `people`, `milestones`, `components`, `whoami` and `logout`;
+`npm run workshop -- help` has the details.
+
 ## Deployment
 
 Create a Vercel project from this repo with **Root Directory = `apps/workshop`**
@@ -167,3 +189,5 @@ set `VITE_WORKSHOP_URL` on the hub if the address isn't
 | `npm run dev:workshop` | Vite dev server. |
 | `npm run build:workshop` | Type-check and production build. |
 | `npm run type-check:workshop` | Type-check only. |
+| `npm run test:workshop` | Tests for the command line's parsing and name matching. |
+| `npm run workshop -- help` | The command line (see above). |

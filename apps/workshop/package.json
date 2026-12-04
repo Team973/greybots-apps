@@ -10,7 +10,8 @@
     "build-only": "vite build",
     "type-check": "vue-tsc --build --force",
     "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --fix --ignore-path ../../.gitignore",
-    "format": "prettier --write src/"
+    "format": "prettier --write src/",
+    "test": "node --test cli/lib.test.mjs"
   },
   "dependencies": {
     "@fullcalendar/core": "^6.1.21",
@@ -19,6 +20,7 @@
     "@fullcalendar/timegrid": "^6.1.21",
     "@fullcalendar/vue3": "^6.1.21",
     "@greybots/common": "*",
+    "@supabase/supabase-js": "^2.47.10",
     "onnxruntime-web": "^1.31.1",
     "pinia": "^2.1.7",
     "vue": "^3.4.29",
