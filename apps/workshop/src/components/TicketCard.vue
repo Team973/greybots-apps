@@ -11,7 +11,10 @@ import { useDirectoryStore } from '@/stores/directory-store';
 // One ticket on the board: number, title, due date, milestone, components
 // and people. The card opens the ticket; it can be dragged to another column
 // (where the person is allowed to move it), and its Move menu does the same
-// without dragging (phones, keyboards).
+// without dragging (phones, keyboards). Pages add their own bits with slots:
+// `tags` goes with the card's chips (a session plan's "Carried over"), and
+// `actions` sits at the bottom, above the card's link, for buttons (a session
+// plan's reorder and remove).
 const props = defineProps<{ ticket: Ticket; choices: StageChoice[]; busy?: boolean }>();
 const emit = defineEmits<{ move: [to: TicketStatus]; dragstart: []; dragend: [] }>();
 
@@ -61,7 +64,7 @@ function onDragEnd() {
         <circle cx="2" cy="14" r="1.5" /><circle cx="8" cy="14" r="1.5" />
       </svg>
     </div>
-    <div v-if="ticket.status === 'closed' || ticket.due_date || milestone || ticket.component_ids.length" class="meta">
+    <div v-if="ticket.status === 'closed' || ticket.due_date || milestone || ticket.component_ids.length || $slots.tags" class="meta">
       <span v-if="ticket.status === 'closed'" class="chip" :class="[`status-${ticket.status}`, ticket.close_reason ? `reason-${ticket.close_reason}` : '']">
         {{ statusText(ticket) }}
       </span>
@@ -70,10 +73,14 @@ function onDragEnd() {
       </span>
       <span v-if="milestone" class="chip">{{ milestone.name }}</span>
       <ComponentChips :model-value="ticket.component_ids" />
+      <slot name="tags" />
     </div>
-    <div v-if="people || choices.length" class="footer">
+    <div v-if="people || choices.length || $slots.actions" class="footer">
       <span class="people muted">{{ people }}</span>
-      <StageMenu v-if="choices.length" class="move" compact :status="ticket.status" :label="statusText(ticket)" :choices="choices" @pick="emit('move', $event)" />
+      <div v-if="choices.length || $slots.actions" class="controls">
+        <slot name="actions" />
+        <StageMenu v-if="choices.length" compact :status="ticket.status" :label="statusText(ticket)" :choices="choices" @pick="emit('move', $event)" />
+      </div>
     </div>
   </li>
 </template>
@@ -161,10 +168,13 @@ function onDragEnd() {
 }
 
 .title {
+  flex: 1;
+  min-width: 0;
   color: inherit;
   font-weight: 600;
   text-decoration: none;
-  overflow-wrap: anywhere;
+  /* Breaks between words, and inside a word only if it can't fit at all. */
+  overflow-wrap: break-word;
 }
 
 /* Stretched over the whole card, so anywhere on it opens the ticket. */
@@ -202,21 +212,29 @@ function onDragEnd() {
 
 .footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
 }
 
+/* The names take what room the buttons leave, but never less than a short
+   name's width: past that, the buttons drop to their own line instead. */
 .people {
+  flex: 1 1 8em;
   font-size: 0.82rem;
-  min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
-/* Above the stretched link, so the menu still works. */
-.move {
+/* Above the stretched link, so the menu and buttons still work. */
+.controls {
   position: relative;
   z-index: 1;
-  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-left: auto;
 }
 </style>

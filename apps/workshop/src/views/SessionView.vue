@@ -7,7 +7,7 @@ import ChecklistRow from '@/components/ChecklistRow.vue';
 import EditableField from '@/components/EditableField.vue';
 import NewTicketDialog from '@/components/NewTicketDialog.vue';
 import PeoplePicker from '@/components/PeoplePicker.vue';
-import TicketRow from '@/components/TicketRow.vue';
+import KanbanBoard from '@/components/KanbanBoard.vue';
 import { fetchSessionChecklists, type FullChecklist } from '@/lib/checklists';
 import { errorMessage } from '@/lib/db';
 import { formatSessionTime } from '@/lib/dates';
@@ -28,10 +28,13 @@ import { fetchTickets, fetchTicketsByIds, isInterested, type Ticket } from '@/li
 import { useAuthStore } from '@/stores/auth-store';
 import { useDirectoryStore } from '@/stores/directory-store';
 
-// A session's plan: the tickets to work on. It starts as the previous
-// session's unfinished tickets (carried over automatically the first time
-// anyone opens it), and leads and admins add, remove, and reorder from
-// there, like planning a one-session sprint. Leads also add checklists to it
+// A session's plan: the tickets to work on, as a Kanban board with the
+// stages stacked one under another (members move cards between stages, as on
+// the Board page). It starts
+// as the previous session's unfinished tickets (carried over automatically
+// the first time anyone opens it), and leads and admins add, remove, and
+// reorder from there, like planning a one-session sprint. Cards keep the
+// plan's order within each column. Leads also add checklists to it
 // (copies of the team's checklist templates, each with an owner). The
 // session's details sit in a sidebar, like a ticket's: leads click the shop
 // boss to change it, and the change saves straight away.
@@ -103,10 +106,23 @@ async function act(action: () => Promise<unknown>) {
 
 const remove = (ticket: Ticket) => act(() => removeFromPlan(session.value!.id, ticket.id));
 
-function move(index: number, by: number) {
+const boardTickets = computed(() => planned.value.map((p) => p.ticket));
+const carriedOver = computed(() => new Set(plan.value.filter((p) => p.carried_over).map((p) => p.ticket_id)));
+
+// A card moved on the board (its stage changed).
+function onTicketUpdate(ticket: Ticket) {
+  tickets.value = new Map(tickets.value).set(ticket.id, ticket);
+}
+
+// Swaps a ticket with its neighbour in the same column (`by` is -1 for up,
+// 1 for down), keeping every other ticket where it is in the plan.
+function moveWithin(ticket: Ticket, column: Ticket[], by: number) {
+  const neighbour = column[column.indexOf(ticket) + by];
+  if (!neighbour) return;
   const ids = planned.value.map((p) => p.ticket.id);
-  const [moved] = ids.splice(index, 1);
-  ids.splice(index + by, 0, moved);
+  const a = ids.indexOf(ticket.id);
+  const b = ids.indexOf(neighbour.id);
+  [ids[a], ids[b]] = [ids[b], ids[a]];
   return act(() => reorderPlan(session.value!.id, ids));
 }
 
@@ -225,18 +241,23 @@ function onCreated(ticket: Ticket) {
               <button v-if="session.kind !== 'driver_practice'" class="button small" :disabled="busy" @click="pullFromPrevious">Pull in unfinished from the previous session</button>
             </div>
 
-            <ul v-if="planned.length" class="ticket-list">
-              <TicketRow v-for="({ ticket, item }, index) in planned" :key="ticket.id" :ticket="ticket">
-                <template v-if="item.carried_over || auth.isLead" #actions>
-                  <span v-if="item.carried_over" class="chip" title="Carried over from the previous session">Carried over</span>
-                  <template v-if="auth.isLead">
-                    <button class="icon-small" :disabled="busy || index === 0" aria-label="Move up" @click="move(index, -1)">↑</button>
-                    <button class="icon-small" :disabled="busy || index === planned.length - 1" aria-label="Move down" @click="move(index, 1)">↓</button>
-                    <button class="icon-small" :disabled="busy" :aria-label="`Remove #${ticket.number} from the plan`" @click="remove(ticket)">×</button>
-                  </template>
-                </template>
-              </TicketRow>
-            </ul>
+            <KanbanBoard v-if="planned.length" layout="stacked" :tickets="boardTickets" @update="onTicketUpdate">
+              <template #card-tags="{ ticket }">
+                <span v-if="carriedOver.has(ticket.id)" class="chip" title="Carried over from the previous session">Carried over</span>
+              </template>
+              <template v-if="auth.isLead" #card-actions="{ ticket, column }">
+                <button class="card-button" :disabled="busy || column.indexOf(ticket) === 0" :aria-label="`Move #${ticket.number} up`" @click="moveWithin(ticket, column, -1)">↑</button>
+                <button
+                  class="card-button"
+                  :disabled="busy || column.indexOf(ticket) === column.length - 1"
+                  :aria-label="`Move #${ticket.number} down`"
+                  @click="moveWithin(ticket, column, 1)"
+                >
+                  ↓
+                </button>
+                <button class="card-button" :disabled="busy" :aria-label="`Remove #${ticket.number} from the plan`" @click="remove(ticket)">×</button>
+              </template>
+            </KanbanBoard>
             <p v-else class="empty">
               Nothing planned yet.<template v-if="auth.isLead"> Add tickets to set the goals for this session.</template>
             </p>
@@ -327,17 +348,17 @@ function onCreated(ticket: Ticket) {
 </template>
 
 <style scoped>
-/* The session in a centred middle column, its details on the right (as on
-   the ticket page). */
+/* The session (its plan board needs the room) with its details on the
+   right, as on the ticket page. */
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 720px) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
   gap: 24px;
   align-items: start;
 }
 
 .main {
-  grid-column: 2;
+  grid-column: 1;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -345,23 +366,8 @@ function onCreated(ticket: Ticket) {
 }
 
 .side {
-  grid-column: 3;
-  max-width: 340px;
+  grid-column: 2;
   margin-top: 40px;
-}
-
-@media (max-width: 1100px) {
-  .layout {
-    grid-template-columns: minmax(0, 1fr) 260px;
-  }
-
-  .main {
-    grid-column: 1;
-  }
-
-  .side {
-    grid-column: 2;
-  }
 }
 
 @media (max-width: 720px) {
@@ -423,29 +429,30 @@ function onCreated(ticket: Ticket) {
   gap: 6px;
 }
 
+.card-button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--accent-color);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--primary-text-color);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.card-button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
 .ticket-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin: 0;
   padding: 0;
-}
-
-.icon-small {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--accent-color);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--primary-text-color);
-  font: inherit;
-  cursor: pointer;
-}
-
-.icon-small:disabled {
-  opacity: 0.3;
-  cursor: default;
 }
 
 .picker {
