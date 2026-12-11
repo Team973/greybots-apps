@@ -127,8 +127,25 @@
   color: #3a9e3a;
 }
 
+/* Links are orange, like the rest of the app. A shade per theme, so the
+   text stays readable: about 5:1 against the light background and 7:1
+   against the dark one (the header orange is too faint on light grey). Links
+   that are styled as something else (cards, titles, buttons, nav) set their
+   own colour and aren't affected. */
+:root {
+  --link-color: #8f4600;
+}
+
+html[theme='dark'] {
+  --link-color: #e0942a;
+}
+
+a {
+  color: var(--link-color);
+}
+
 .text-link {
-  color: var(--header-hover-color);
+  color: var(--link-color);
   background: none;
   border: none;
   padding: 0;
