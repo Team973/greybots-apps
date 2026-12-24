@@ -608,6 +608,10 @@ const chartAxes = computed<ChartAxis[]>(() =>
     .map((a) => ({ id: a.id, side: a.side, name: plotStore.axisName(a.id) }))
 );
 
+// Pixel-width downsampling preserves peaks, but can drop the last value
+// before the pin. Read that sample from the original log for both readouts.
+const pinnedValues = shallowRef(new Map<string, SignalValue>());
+
 const chartLines = computed<ChartLine[]>(() =>
   shownTraces.value.map((trace) => {
     const signal = signalsByKey.value.get(trace.key);
@@ -618,6 +622,7 @@ const chartLines = computed<ChartLine[]>(() =>
       color: colorOf(trace.color),
       axis: trace.axis,
       band: trace.band,
+      pinValue: pinnedValues.value.get(trace.key),
       series: series.value.get(trace.key) ?? null
     };
   })
@@ -721,7 +726,10 @@ function cell(key: string, column: Column): string {
   const line = series.value.get(key);
   if (!line) return '';
   const unit = unitOf(key);
-  if (column === 'value') return formatValue(valueAtTime(line, valueTime.value), line.kind, unit);
+  if (column === 'value') {
+    const exact = pinnedValues.value.get(key);
+    return formatValue(exact === undefined ? valueAtTime(line, valueTime.value) : exact, line.kind, unit);
+  }
   const stats = range.value ? rangeStats.value.get(key) : line.stats;
   return stats ? formatNumber(stats[column], unit) : '';
 }
@@ -1007,6 +1015,16 @@ async function deleteNote(noteId: string) {
 const speeds = [0.25, 0.5, 1, 2, 4, 8];
 const speed = ref(1);
 const playing = ref(false);
+watch([pin, playing, series, () => summary.value?.id], async ([time, moving, lines, id], _, onCleanup) => {
+  const keys = [...lines].filter(([, line]) => line?.downsampled).map(([key]) => key);
+  pinnedValues.value = new Map();
+  if (!id || moving || time === null || isLive.value || !keys.length) return;
+  let stale = false;
+  onCleanup(() => { stale = true; });
+  pinnedValues.value = new Map(keys.map(key => [key, null]));
+  const result = await window.diagnostics.readValues(id, keys, time).catch(() => null);
+  if (!stale && result) pinnedValues.value = new Map(Object.entries(result));
+});
 let frame = 0;
 let lastFrame = 0;
 
