@@ -32,7 +32,7 @@ import {
 import { ioLog } from '../io-log';
 import { failureCode, runBatch } from './batch';
 import type { Drive } from './drive';
-import { canRemember, connection, drive, restoreGoogle, saveGoogle, signIn } from './google';
+import { connection, drive, isGoogleSaved, restoreGoogle, saveGoogle, signIn } from './google';
 
 const state: LibraryState = {
   files: [],
@@ -80,7 +80,7 @@ export async function libraryState() {
     directory,
     usbFolder: volume?.path || '',
     robotHost: offloadStatus().robotHost || '',
-    persistent: canRemember(),
+    persistent: isGoogleSaved(),
     account: session?.email || '',
     folder: session?.folder?.name || '',
     writable: !!session?.folder?.writable,

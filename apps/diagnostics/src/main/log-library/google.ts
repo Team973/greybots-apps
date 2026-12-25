@@ -19,25 +19,35 @@ const path = () => join(app.getPath('userData'), 'drive-session.bin');
 let session: Connection | undefined;
 let access = '',
   expires = 0;
-export const canRemember = () =>
+// Status polling must never probe the OS keychain. Report whether this
+// connection was actually saved or restored.
+let persistent = false;
+export const isGoogleSaved = () => persistent;
+const canRemember = () =>
   safeStorage.isEncryptionAvailable() &&
   (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text');
 export const connection = () => session;
 
 export async function restoreGoogle() {
-  if (!canRemember()) return;
   try {
-    session = JSON.parse(safeStorage.decryptString(await fs.readFile(path())));
+    const encrypted = await fs.readFile(path());
+    if (!encrypted.length || !canRemember()) return;
+    session = JSON.parse(safeStorage.decryptString(encrypted));
+    persistent = true;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw Error('Could not unlock Drive. Sign in again.');
   }
 }
 export async function saveGoogle(next?: Connection) {
-  if (next && canRemember()) {
+  // Only a new sign-in can opt a session into persistent storage. A
+  // memory-only connection stays that way when sync preferences change.
+  const remember = !!next && (session ? persistent : canRemember());
+  if (remember) {
     const tmp = path() + '.part';
     await fs.writeFile(tmp, safeStorage.encryptString(JSON.stringify(next)), { mode: 0o600 });
     await publishFile(tmp, path());
   } else await fs.rm(path(), { force: true });
+  persistent = remember;
   session = next;
   if (!next) {
     access = '';

@@ -464,7 +464,7 @@ There's **one auto report configuration** (`theAutoReport`: the first made; libr
 | Linux | `.AppImage` |
 | macOS | `.dmg`, for Apple silicon and for Intel |
 
-Nothing is code signed. Windows shows a SmartScreen warning on install ("More info" → "Run anyway"), and macOS refuses to open the app until it's allowed under System Settings → Privacy & Security. Signing needs paid certificates and is a later decision.
+Nothing is code signed. Windows shows a SmartScreen warning on install ("More info" → "Run anyway"), and macOS refuses to open the app until it's allowed under System Settings → Privacy & Security. Before broad macOS distribution, sign and notarize the app with a consistent Developer ID identity across releases. Unsigned test builds can trigger repeated Keychain prompts when restoring a saved session. See [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
 
 ## Left open
 

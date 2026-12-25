@@ -278,14 +278,15 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             <div>
               <strong>{{ state.account || 'Google Drive' }}</strong>
               <p>{{ state.folder || 'No archive root selected' }}</p>
-              <small v-if="!state.persistent">Session only · Secure storage unavailable</small>
+              <small v-if="state.account && !state.persistent">Session only · Secure storage unavailable</small>
             </div>
             <div v-if="state.account">
               Choose the archive root. Push preserves paths such as logs/frc973/2026-11-07/roborio/. Pull also
               reads older flat archives. <strong v-if="state.folder && !state.writable">Read only</strong>
             </div>
             <div v-else>
-              Select a Desktop OAuth client JSON, then sign in in your browser. Google grants read access across
+              Choose a Desktop OAuth client JSON and sign in through your browser. Your system may ask to unlock
+              secure storage to remember your sign-in. Google grants read access across
               Drive and write access to app files. Only the chosen folder is scanned.
             </div>
             <div class="gl-actions">
