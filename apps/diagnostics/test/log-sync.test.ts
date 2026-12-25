@@ -11,7 +11,8 @@ import { Drive, folderId, archiveFolders } from '@main/log-library/drive';
 import { runBatch, DriveError } from '@main/log-library/batch';
 import { LogFileError, addFile, checkName, publicEntry, receiveFile, targetPath } from '@main/log-library/files';
 import { publishFile } from '@main/staged-file';
-import { groupInfo } from '@shared/log-library';
+import { normalizeSettings } from '@shared/settings';
+import { batchIndicator, groupInfo } from '@shared/log-library';
 
 const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const signal = new AbortController().signal;
@@ -196,7 +197,9 @@ test('Drive preserves archive paths across scans and reuses created folders for 
   const root = { id: 'team', name: 'Team archive', writable: true, driveId: undefined };
   await drive.list(root);
   const path = ['logs', 'frc254', '2026-12-22', 'ctre-hoot'];
-  const parent = await drive.ensureFolders(root.id, path);
+  const parents = await Promise.all(Array.from({ length: 4 }, () => drive.ensureFolders(root.id, path)));
+  const parent = parents[0];
+  assert.equal(new Set(parents).size, 1);
   assert.equal(creates, 3);
   assert.equal(await drive.ensureFolders(root.id, path), parent);
   const other = await drive.ensureFolders(root.id, [...path.slice(0, -1), 'roborio']);
@@ -246,7 +249,7 @@ test('a failed third upload distinguishes an isolated failure from a stopped que
       (x) => log.push(x),
       async (f, update) => {
         update(50, 'upload chunk');
-        assert.equal(result.bytes, 50);
+        assert.equal(result.active[0].bytes, 50);
         if (f.hash === '3') {
           if (fatal) throw new DriveError('SECRET URL', 'HTTP 429');
           throw new LogFileError('Drive verification failed.');
@@ -327,4 +330,112 @@ test('cancelling a download removes its staged bytes before any final name appea
     { name: 'AbortError' }
   );
   assert.deepEqual(await fs.readdir(dir), []);
+});
+
+function workerFiles() {
+  const records = new Map();
+  for (let i = 0; i < 8; i++) {
+    addFile(records, 'local', 'logs/' + i + '.hoot', {
+      name: i + '.hoot',
+      bytes: 100,
+      hash: 'file' + i,
+      recorded: '2026-12-25',
+      robot: 'frc973'
+    });
+  }
+  return records;
+}
+
+test('Drive workers are bounded, claim each file once and expose separate progress', async () => {
+  for (const value of [undefined, 0, 5, 2.5, '4', null]) {
+    assert.equal(normalizeSettings({ driveUploadWorkers: value }).driveUploadWorkers, 1);
+  }
+  assert.equal(normalizeSettings({ driveUploadWorkers: 3 }).driveUploadWorkers, 3);
+  for (const count of [undefined, 2, 3, 4]) {
+    let progress!: TransferProgress;
+    const seen = new Set<string>();
+    let peak = 0;
+    await runBatch(
+      workerFiles(),
+      'drive',
+      'push',
+      undefined,
+      signal,
+      (p) => (progress = p),
+      () => {},
+      async (file, update) => {
+        assert.equal(batchIndicator(progress), 'running');
+        assert.ok(!seen.has(file.key));
+        seen.add(file.key);
+        peak = Math.max(peak, progress.active.length);
+        const offset = seen.size;
+        update(offset, 'upload chunk');
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(progress.active.find((f) => f.name === file.name)?.bytes, offset);
+      },
+      count
+    );
+    assert.equal(peak, count ?? 1);
+    assert.equal(seen.size, 8);
+    assert.equal(progress.completedBytes, 800);
+    assert.equal(progress.active.length, 0);
+    assert.equal(batchIndicator(progress), 'complete');
+  }
+});
+
+test('a cancelled pool drains all in-flight workers and never claims the remaining files', async () => {
+  const cancel = new AbortController();
+  let progress!: TransferProgress;
+  let started = 0,
+    settled = 0;
+  const running = runBatch(
+    workerFiles(),
+    'drive',
+    'push',
+    undefined,
+    cancel.signal,
+    (p) => (progress = p),
+    () => {},
+    async () => {
+      started++;
+      await new Promise<void>((resolve) =>
+        cancel.signal.addEventListener('abort', () => setImmediate(resolve), { once: true })
+      );
+      settled++;
+      cancel.signal.throwIfAborted();
+    },
+    3
+  );
+  assert.equal(started, 3);
+  cancel.abort();
+  await assert.rejects(running, { name: 'AbortError' });
+  assert.equal(started, 3);
+  assert.equal(settled, 3);
+  assert.equal(progress.failed, 0);
+  assert.equal(batchIndicator(progress), 'cancelled');
+  assert.deepEqual(progress.active, []);
+});
+
+test('a global Drive error stops scheduling files and reports already running successes', async () => {
+  let progress!: TransferProgress;
+  let started = 0;
+  await runBatch(
+    workerFiles(),
+    'drive',
+    'push',
+    undefined,
+    signal,
+    (p) => (progress = p),
+    () => {},
+    async () => {
+      if (++started === 1) throw new DriveError('Rate limited', 'HTTP 429');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    },
+    3
+  );
+  assert.equal(started, 3);
+  assert.equal(progress.failed, 1);
+  assert.equal(progress.completed, 2);
+  assert.equal(progress.status, 'stopped');
+  assert.equal(batchIndicator(progress), 'attention');
 });

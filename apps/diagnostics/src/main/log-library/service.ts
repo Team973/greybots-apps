@@ -63,6 +63,9 @@ const initialize = () =>
   (ready ??= restoreGoogle().catch((e) => {
     state.errors.drive = e.message;
   }));
+export function libraryTransfers() {
+  return state.transfers;
+}
 export function libraryBusy() {
   return !!controller;
 }
@@ -315,7 +318,8 @@ async function transfer(
       }
       f.copies.push(pull ? 'local' : store);
       needsRefresh = true;
-    }
+    },
+    (await loadSettings()).driveUploadWorkers
   );
   state.driveActivity = undefined;
 }

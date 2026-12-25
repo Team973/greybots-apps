@@ -173,6 +173,7 @@ export interface SignalLogSummary {
 }
 
 export interface DiagnosticsApi {
+  transferIndicator(): Promise<import('./log-library').TransferIndicator>;
   libraryState(): Promise<import('./log-library').LibraryState>;
   libraryAction(action: import('./log-library').LibraryAction): Promise<void>;
   createShare(snapshot: import('./share').Snapshot): Promise<string>;
@@ -314,7 +315,7 @@ export interface DiagnosticsApi {
 }
 
 export const ipcChannels: (keyof DiagnosticsApi)[] = [
-  'libraryAction', 'libraryState',
+  'libraryAction', 'libraryState', 'transferIndicator',
   'createShare', 'resolveShare', 'takeShare',
   'getAppInfo',
   'getSettings',

@@ -2,9 +2,13 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { useRouter } from 'vue-router';
 import { useSettingsStore } from '@/stores/settings-store';
+import { maxDriveWorkers } from '@shared/settings';
 import { formatBytes } from '@/format';
 import {
   groupInfo,
+  batchIndicator,
+  transferIcons,
+  type TransferProgress,
   type LibraryAction,
   type LibraryState,
   type LogEntry,
@@ -182,6 +186,22 @@ function option(key: keyof StoreOptions, value: boolean) {
   if (busy.value && !value) return interrupt({ kind: 'option', key, value });
   return act({ kind: 'option', key, value });
 }
+async function setWorkers(event: Event) {
+  const count = Number((event.target as HTMLSelectElement).value);
+  try {
+    const errors = await store.save({ ...store.settings, driveUploadWorkers: count });
+    if (Object.keys(errors).length) error.value = 'Could not save upload worker count.';
+  } catch {
+    error.value = 'Could not save upload worker count.';
+  }
+}
+function transferRate(p: TransferProgress) {
+  const seconds = (p.status === 'running' ? Date.now() - p.started : p.elapsedMs) / 1000;
+  const bytes = p.completedBytes + p.active.reduce((sum, file) => sum + file.bytes, 0);
+  return seconds > 0 && bytes
+    ? seconds.toFixed(1) + ' s · ' + formatBytes(Math.round(bytes / seconds)) + '/s average'
+    : '';
+}
 async function changeDirectory() {
   const path = await api.chooseDataDirectory();
   if (
@@ -300,6 +320,13 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
               <strong>{{ state.account || 'Google Drive' }}</strong>
               <p>{{ state.folder || 'No archive root selected' }}</p>
               <small v-if="state.account && !state.persistent">Session only · Secure storage unavailable</small>
+              <label class="gl-workers"
+                >Upload workers
+                <select :value="store.settings.driveUploadWorkers" :disabled="busy" @change="setWorkers">
+                  <option v-for="n in maxDriveWorkers" :key="n" :value="n">{{ n }}</option>
+                </select>
+              </label>
+              <small>One log per worker. Use 1 on limited Wi-Fi.</small>
             </div>
             <div v-if="state.account">
               Choose the archive root. Push preserves paths such as logs/frc973/2026-11-07/roborio/. Pull also
@@ -408,11 +435,11 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
         </div>
         <article v-for="p in state.transfers" :key="p.store + p.direction">
           <strong
-            >{{ p.store === 'drive' ? 'Drive' : 'USB' }} {{ p.direction }} ·
+            >{{ transferIcons[batchIndicator(p)] }} {{ p.store === 'drive' ? 'Drive' : 'USB' }} {{ p.direction }} ·
             {{ p.automatic ? 'Automatic' : 'Manual' }} ·
             {{
               p.status === 'running'
-                ? 'File ' + (p.completed + p.failed + 1) + ' of ' + p.total
+                ? p.active.length + ' active'
                 : p.status === 'completed' && p.failed
                   ? 'Finished with errors'
                   : p.status === 'completed' && !p.total
@@ -421,10 +448,16 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             }}
           </strong>
           <span v-if="p.status !== 'running'"> · {{ new Date(p.updated).toLocaleTimeString() }}</span>
-          <div v-if="p.status === 'running'" class="gl-current-file">
-            {{ p.current }} · {{ p.stage }} · {{ formatBytes(p.bytes) }} / {{ formatBytes(p.size)
-            }}{{ p.bytes === p.size ? ' · Finalizing…' : '' }}
-            <progress :value="p.bytes" :max="p.size || 1" aria-label="Current file transfer"></progress>
+          <span v-if="transferRate(p)"> · {{ transferRate(p) }}</span>
+          <div v-for="file in p.active" :key="file.index" class="gl-current-file">
+            File {{ file.index }} of {{ p.total }} · {{ file.name }} · {{ file.stage }} ·
+            {{ formatBytes(file.bytes) }} / {{ formatBytes(file.size) }}
+            {{ file.bytes === file.size ? ' · Finalizing…' : '' }}
+            <progress
+              :value="file.bytes"
+              :max="file.size || 1"
+              :aria-label="'Transferring ' + file.name"
+            ></progress>
           </div>
           <div>
             {{ p.completed }} of {{ p.total }} transferred · {{ p.skipped }} already present ·

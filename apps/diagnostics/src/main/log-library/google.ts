@@ -74,14 +74,18 @@ export async function signIn(signal: AbortSignal) {
   expires = auth.expires;
 }
 export function drive(signal: AbortSignal) {
+  let refreshing: ReturnType<typeof token> | undefined;
   return new Drive(async () => {
     if (!session) throw Error('Sign in with Google first.');
     if (expires < Date.now() + 60000) {
-      const auth = await token(
+      refreshing ??= token(
         session.client,
         { refresh_token: session.refresh, grant_type: 'refresh_token' },
         signal
-      );
+      ).finally(() => {
+        refreshing = undefined;
+      });
+      const auth = await refreshing;
       access = auth.access;
       expires = auth.expires;
     }

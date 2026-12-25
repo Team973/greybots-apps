@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router';
 import { useViewModeStore } from '@greybots/common/stores/view-mode-store';
 
 import { captureChart, shareRequest, openRequest } from '@/sharing';
+import { transferIcons, type TransferIndicator } from '@shared/log-library';
 import type { OffloadStatus } from '@shared/offload';
 
 const viewMode = useViewModeStore();
@@ -12,11 +13,18 @@ const toggleTheme = () => viewMode.setThemePreference(viewMode.isDarkMode ? 'lig
 // The robot's connection, as the download watcher last found it (it looks
 // every 10 s), and whether a download is running or the last one was cut
 // off. Asked for every 2 s.
+const indicator = ref<TransferIndicator>('idle');
+const transferLabel: Record<TransferIndicator,string> = {
+  idle: '', running: 'Transferring logs', complete: 'Log transfers complete',
+  attention: 'Log transfers need attention', cancelled: 'Log transfers interrupted'
+};
 const offload = ref<OffloadStatus | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
 async function poll() {
   try {
-    offload.value = await window.diagnostics.getOffloadStatus();
+    [offload.value, indicator.value] = await Promise.all([
+      window.diagnostics.getOffloadStatus(), window.diagnostics.transferIndicator()
+    ]);
   } catch {
     // Asked again next time.
   } finally {
@@ -46,7 +54,10 @@ const interrupted = computed(() => !!offload.value && !offload.value.running && 
     <span class="brand">Greybots Diagnostics</span>
     <span class="spacer"></span>
     <RouterLink to="/signals" class="nav-button">Signals</RouterLink>
-    <RouterLink to="/library" class="nav-button">Log Library</RouterLink>
+    <RouterLink to="/library" class="nav-button">Log Library
+      <span v-if="indicator !== 'idle'" role="img" :title="transferLabel[indicator]"
+        :aria-label="transferLabel[indicator]">{{ transferIcons[indicator] }}</span>
+    </RouterLink>
     <RouterLink to="/reports" class="nav-button">Reports</RouterLink>
     <RouterLink to="/autos" class="nav-button">Autos</RouterLink>
     <RouterLink to="/import" class="nav-button">Log Import</RouterLink>

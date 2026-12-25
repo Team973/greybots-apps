@@ -1,4 +1,5 @@
-import type { TransferProgress } from '@shared/log-library';
+import { driveWorkerCount } from '@shared/settings';
+import type { ActiveFile, TransferProgress } from '@shared/log-library';
 import type { IoLogInput } from '@shared/io-log';
 import { LogFileError, type RecordFile } from './files';
 
@@ -33,7 +34,8 @@ export async function runBatch(
   signal: AbortSignal,
   publish: (progress: TransferProgress) => void,
   log: (entry: IoLogInput) => void,
-  copy: (file: RecordFile, update: Update) => Promise<void>
+  copy: (file: RecordFile, update: Update) => Promise<void>,
+  uploadWorkers = 1
 ) {
   const source = direction === 'pull' ? store : 'local';
   const target = direction === 'pull' ? 'local' : store;
@@ -61,11 +63,13 @@ export async function runBatch(
     unavailable,
     failed: 0,
     errors: [],
-    current: '',
-    bytes: 0,
-    size: 0,
+    active: [],
+    started: Date.now(),
+    completedBytes: 0,
+    elapsedMs: 0,
     updated: new Date().toISOString()
   };
+  const workers = store === 'drive' && direction === 'push' ? driveWorkerCount(uploadWorkers) : 1;
   publish(p);
   const op = store + ' ' + direction;
   log({
@@ -80,31 +84,35 @@ export async function runBatch(
       skipped +
       ' already present, ' +
       unavailable +
-      ' unavailable'
+      ' unavailable, ' +
+      workers +
+      ' worker(s)'
   });
-  try {
-    for (const [i, f] of batch.entries()) {
-      signal.throwIfAborted();
-      p.current = f.name;
-      p.size = f.bytes;
-      p.bytes = 0;
+  // Claim one file synchronously before each await. All workers share
+  // cancellation and stop scheduling new files on a batch-wide error.
+  let nextIndex = 0;
+  let halted = false;
+  async function worker() {
+    while (!signal.aborted && !halted && nextIndex < batch.length) {
+      const i = nextIndex++;
+      const f = batch[i];
+      const active: ActiveFile = { index: i + 1, name: f.name, bytes: 0, size: f.bytes, stage: 'prepare' };
+      p.active.push(active);
       const started = Date.now();
       const label = op + ' ' + (i + 1) + '/' + batch.length;
-      let stage = 'prepare';
-      p.stage = stage;
       log({ area: 'library', op: label, outcome: 'ok', message: 'started', bytes: f.bytes });
       try {
         await copy(f, (bytes, next) => {
-          p.bytes = bytes;
-          if (next && stage !== next) {
-            stage = next;
-            p.stage = stage;
-            log({ area: 'library', op: label, outcome: 'ok', message: stage, bytes });
-          } else if (!next && stage === 'upload chunk') {
+          active.bytes = bytes;
+          if (next && active.stage !== next) {
+            active.stage = next;
+            log({ area: 'library', op: label, outcome: 'ok', message: active.stage, bytes });
+          } else if (!next && active.stage === 'upload chunk') {
             log({ area: 'library', op: label, outcome: 'ok', message: 'chunk acknowledged', bytes });
           }
         });
         p.completed++;
+        p.completedBytes += f.bytes;
         log({
           area: 'library',
           op: label,
@@ -114,7 +122,7 @@ export async function runBatch(
           message: 'published'
         });
       } catch (e) {
-        signal.throwIfAborted();
+        if (signal.aborted) return;
         p.failed++;
         const failure = f.name + ' · ' + (e as Error).message;
         if (p.errors.length < 5) p.errors.push(failure);
@@ -123,9 +131,9 @@ export async function runBatch(
           area: 'library',
           op: label,
           outcome: 'fail',
-          bytes: p.bytes,
+          bytes: active.bytes,
           ms: Date.now() - started,
-          message: stage + ' · ' + failureCode(e)
+          message: active.stage + ' · ' + failureCode(e)
         });
         // Continue on file-specific failures. Don't hammer a full disk or a
         // rate-limited service with every remaining file in a large archive.
@@ -133,14 +141,20 @@ export async function runBatch(
           !(e instanceof LogFileError) &&
           !['ENOENT', 'EISDIR'].includes((e as NodeJS.ErrnoException).code ?? '')
         ) {
-          p.status = 'stopped';
-          break;
+          halted = true;
         }
+      } finally {
+        p.active.splice(p.active.indexOf(active), 1);
       }
     }
-    if (p.status === 'running') p.status = 'completed';
+  }
+  try {
+    // Keep the operation lock until every in-flight request has settled.
+    await Promise.all(Array.from({ length: Math.min(workers, batch.length) }, worker));
+    signal.throwIfAborted();
   } finally {
-    if (signal.aborted) p.status = 'cancelled';
+    p.status = signal.aborted ? 'cancelled' : halted ? 'stopped' : 'completed';
+    p.elapsedMs = Date.now() - p.started;
     p.updated = new Date().toISOString();
     log({
       area: 'library',

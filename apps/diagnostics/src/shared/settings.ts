@@ -8,7 +8,13 @@ import { defaultShortcuts, normalizeShortcuts, shortcutErrors, type Shortcuts } 
 // the address typed in (a robot on a bench network, a simulator, ...).
 export type AddressMode = 'team' | 'manual';
 
+export const maxDriveWorkers = 4;
+export function driveWorkerCount(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= maxDriveWorkers ? value : 1;
+}
+
 export interface Settings {
+  driveUploadWorkers: number;
   robotLibrary: boolean;
   usbLibrary: boolean;
   teamNumber: number;
@@ -37,6 +43,7 @@ export interface Settings {
 }
 
 export const defaultSettings: Settings = {
+  driveUploadWorkers: 1,
   robotLibrary: true,
   usbLibrary: true,
   teamNumber: 973,
@@ -88,6 +95,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
 
   return {
+    driveUploadWorkers: driveWorkerCount(input.driveUploadWorkers),
     robotLibrary: input.robotLibrary !== false,
     usbLibrary: input.usbLibrary !== false,
     teamNumber: typeof input.teamNumber === 'number' && Number.isFinite(input.teamNumber)

@@ -60,6 +60,7 @@ Both pages save each change as it's made (`src/renderer/src/settings-draft.ts`):
 | `manualAddress` | (empty) | An IP address or hostname, for a bench network or a simulator. |
 | `mdnsEnabled` | on | Whether to also look for the robot by its mDNS name. The operating system resolves the name (Windows 10 and later, macOS, and Linux with Avahi do). Finding coprocessors by mDNS is still to come ([#91](https://github.com/Team973/greybots-apps/issues/91)). |
 | `robotLibrary` | on | Show the robot in Log Library and allow automatic offload. |
+| `driveUploadWorkers` | 1 | Concurrent Drive file uploads, from 1 to 4. |
 | `usbLibrary` | on | Show USB in Log Library and allow automatic USB imports. |
 | `usbAutoImport` | on | Import logs when a drive appears. |
 | `autoOffload` | on | Whether to offload the robot's logs as soon as it shows up. |

@@ -56,21 +56,36 @@ export class Drive {
     const prior = children.get(name);
     if (!prior || id < prior) children.set(name, id);
   }
+  // Multiple upload workers can discover the same missing folder before
+  // Drive answers the first creation request. Share that request by parent.
+  private creating = new Map<string, Promise<string>>();
+  private async createFolder(parent: string, name: string) {
+    const response = await this.request(api + 'files?supportsAllDrives=true&fields=id', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, mimeType: folderType, parents: [parent] })
+    });
+    const id = folderId(((await response.json()) as { id: string }).id);
+    this.remember(parent, name, id);
+    return id;
+  }
   async ensureFolders(root: string, parts: string[]) {
     if (!archiveFolders(parts)) throw new LogFileError('Invalid archive path.');
     let parent = root;
     for (const name of parts) {
-      let id = this.children.get(parent)?.get(name);
-      if (!id) {
-        const response = await this.request(api + 'files?supportsAllDrives=true&fields=id', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, mimeType: folderType, parents: [parent] })
-        });
-        id = folderId(((await response.json()) as { id: string }).id);
-        this.remember(parent, name, id);
+      this.signal.throwIfAborted();
+      const existing = this.children.get(parent)?.get(name);
+      if (existing) {
+        parent = existing;
+        continue;
       }
-      parent = id;
+      const key = JSON.stringify([parent, name]);
+      let request = this.creating.get(key);
+      if (!request) {
+        request = this.createFolder(parent, name).finally(() => this.creating.delete(key));
+        this.creating.set(key, request);
+      }
+      parent = await request;
     }
     return parent;
   }

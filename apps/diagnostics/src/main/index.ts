@@ -2,7 +2,8 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, shell } 
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { libraryAction, libraryBusy, libraryState, startLibrary } from './log-library/service';
+import { batchIndicator } from '@shared/log-library';
+import { libraryAction, libraryBusy, libraryState, libraryTransfers, startLibrary } from './log-library/service';
 import { incomingShare } from '@shared/share';
 import { createShare, resolveShare } from './share-service';
 import type { DiagnosticsApi } from '@shared/ipc';
@@ -194,6 +195,22 @@ function receiveShare(args: string[]) {
 }
 const handlers: DiagnosticsApi = {
   libraryState,
+  // Keep navbar polling independent of the inventory and Google session.
+  async transferIndicator() {
+    const library = libraryTransfers().map(batchIndicator);
+    const robot = offloadStatus();
+    const usb = usbStatus();
+    const imports = importStatus();
+    if (library.includes('running') || robot.running || usb.exporting || imports.running ||
+        usb.autoImport?.state === 'importing') return 'running';
+    if (library.includes('attention') || robot.lastRun?.errors.length || usb.lastExport?.failed.length ||
+        usb.lastExport?.problem || usb.autoImport?.state === 'error' || usb.autoImport?.counts?.failed ||
+        imports.last?.problems.length || imports.last?.files.some(f => f.outcome === 'error' || f.outcome === 'conflict'))
+      return 'attention';
+    if (library.includes('cancelled') || robot.lastRun?.interrupted || usb.lastExport?.cancelled ||
+        usb.autoImport?.state === 'interrupted') return 'cancelled';
+    return library.length || robot.lastRun || usb.lastExport || imports.last ? 'complete' : 'idle';
+  },
   async libraryAction(action) {
     if (!action || typeof action !== 'object') throw Error('Invalid library action.');
     await libraryAction(action);

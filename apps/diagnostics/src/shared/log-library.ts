@@ -28,6 +28,26 @@ export interface LogEntry {
   copies: Source[];
   hash?: string;
 }
+export type TransferIndicator = 'idle' | 'running' | 'complete' | 'attention' | 'cancelled';
+export const transferIcons: Record<TransferIndicator, string> = {
+  idle: '',
+  running: '⏳',
+  complete: '✅',
+  attention: '⚠️',
+  cancelled: '⏸️'
+};
+export function batchIndicator(p: TransferProgress): TransferIndicator {
+  if (p.status === 'running') return 'running';
+  if (p.failed || p.unavailable || p.status === 'stopped') return 'attention';
+  return p.status === 'cancelled' ? 'cancelled' : 'complete';
+}
+export interface ActiveFile {
+  index: number;
+  name: string;
+  stage: string;
+  bytes: number;
+  size: number;
+}
 export interface TransferProgress {
   store: Destination;
   direction: 'pull' | 'push';
@@ -39,10 +59,10 @@ export interface TransferProgress {
   unavailable: number;
   failed: number;
   errors: string[];
-  stage?: string;
-  current: string;
-  bytes: number;
-  size: number;
+  active: ActiveFile[];
+  started: number;
+  completedBytes: number;
+  elapsedMs: number;
   updated: string;
 }
 export interface LibraryState {
