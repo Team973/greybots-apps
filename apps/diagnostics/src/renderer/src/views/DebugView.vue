@@ -79,6 +79,16 @@ const duration = (ms?: number) => (ms === undefined ? '' : ms < 1000 ? `${Math.r
 
 const showLogFile = () => window.diagnostics.showIoLog();
 
+const exportStatus = ref('');
+async function exportLibraryLog() {
+  exportStatus.value = '';
+  try {
+    if (await window.diagnostics.exportLibraryLog()) exportStatus.value = 'Saved recent Log Library activity for this session.';
+  } catch {
+    exportStatus.value = 'Could not save the log. Try a writable folder.';
+  }
+}
+
 onMounted(poll);
 onUnmounted(() => {
   unmounted = true;
@@ -118,6 +128,9 @@ onUnmounted(() => {
       <label class="check" title="Off: the list holds still to read.">
         <input id="debug-live" v-model="live" type="checkbox" /> Live
       </label>
+      <md-outlined-button :disabled="!entries.some(e => e.area === 'library')" @click="exportLibraryLog"
+        title="Recent Log Library activity this session, without filenames or local paths. Ignores display filters.">Export library log</md-outlined-button>
+      <span v-if="exportStatus" role="status">{{ exportStatus }}</span>
       <md-outlined-button id="debug-file" :title="file" @click="showLogFile">Show log file</md-outlined-button>
     </div>
 

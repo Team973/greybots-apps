@@ -1,4 +1,7 @@
+import { DriveError } from './batch';
 import { open } from 'node:fs/promises';
+import { safeSegment } from '@shared/storage-layout';
+import { LogFileError } from './files';
 import { logPattern } from '@shared/log-library';
 
 const api = 'https://www.googleapis.com/drive/v3/';
@@ -24,7 +27,54 @@ export function folderId(input: string) {
   return id;
 }
 
+// Only paths rooted at logs/ are portable between archives. Never split a Drive
+// folder name into path components (Drive allows '/' in individual names).
+export function archiveFolders(parts: string[]) {
+  if (
+    parts[0] !== 'logs' ||
+    parts.length > 11 ||
+    parts.some(
+      (part) =>
+        !part ||
+        part.length > 200 ||
+        safeSegment(part) !== part ||
+        /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(part)
+    )
+  )
+    return undefined;
+  return parts;
+}
+
 export class Drive {
+  // One instance per inventory and transfer batch. Parent IDs distinguish
+  // identically named folders on separate robots and days.
+  private children = new Map<string, Map<string, string>>();
+  private remember(parent: string, name: string, id: string) {
+    let children = this.children.get(parent);
+    if (!children) this.children.set(parent, (children = new Map()));
+    // Multiple Drive folders can share a name. Choose consistently across scans.
+    const prior = children.get(name);
+    if (!prior || id < prior) children.set(name, id);
+  }
+  async ensureFolders(root: string, parts: string[]) {
+    if (!archiveFolders(parts)) throw new LogFileError('Invalid archive path.');
+    let parent = root;
+    for (const name of parts) {
+      let id = this.children.get(parent)?.get(name);
+      if (!id) {
+        const response = await this.request(api + 'files?supportsAllDrives=true&fields=id', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, mimeType: folderType, parents: [parent] })
+        });
+        id = folderId(((await response.json()) as { id: string }).id);
+        this.remember(parent, name, id);
+      }
+      parent = id;
+    }
+    return parent;
+  }
+
   constructor(
     private access: () => Promise<string>,
     private signal: AbortSignal
@@ -36,11 +86,32 @@ export class Drive {
     const response = await fetch(url, {
       ...init,
       headers,
-      redirect: 'error',
+      // Drive uses 308 for a chunk acknowledgement, even though fetch
+      // normally interprets it as a redirect. Never follow it with credentials.
+      redirect: init.method === 'PUT' ? 'manual' : 'error',
       signal: AbortSignal.any([this.signal, AbortSignal.timeout(120000)])
     });
-    if (!response.ok && response.status !== 308)
-      throw Error('Drive request failed (' + response.status + '). Check your connection and folder access.');
+    if (!response.ok && !(init.method === 'PUT' && response.status === 308)) {
+      const data = (await response.json().catch(() => null)) as {
+        error?: { errors?: { reason?: string }[] };
+      } | null;
+      const reason = data?.error?.errors?.[0]?.reason;
+      const detail = reason && /^[a-zA-Z0-9_]+$/.test(reason) ? ' · ' + reason : '';
+      const hint =
+        response.status === 401
+          ? 'Sign in again.'
+          : response.status === 429 || response.status >= 500
+            ? 'Retry later.'
+            : 'Check folder permissions and storage quota.';
+      const message = 'Drive request failed (' + response.status + detail + '). ' + hint;
+      if (
+        reason === 'insufficientFilePermissions' ||
+        reason === 'fileNotDownloadable' ||
+        reason === 'cannotDownloadFile'
+      )
+        throw new LogFileError(message);
+      throw new DriveError(message, 'HTTP ' + response.status + detail);
+    }
     return response;
   }
   async user() {
@@ -68,10 +139,13 @@ export class Drive {
       driveId: data.driveId
     };
   }
-  async list(folder: Awaited<ReturnType<Drive['folder']>>) {
-    const files: DriveItem[] = [];
-    const pending = new Set([folder.id]);
-    for (const id of pending) {
+  async list(folder: Awaited<ReturnType<Drive['folder']>>, onScan?: (folders: number, files: number) => void) {
+    this.children.clear();
+    const files: (DriveItem & { folders?: string[] })[] = [];
+    const pending = new Map<string, string[]>([[folder.id, []]]);
+    let scanned = 0;
+    for (const [id, parts] of pending) {
+      onScan?.(++scanned, files.length);
       let pageToken = '';
       do {
         const query = new URLSearchParams({
@@ -94,9 +168,15 @@ export class Drive {
         };
         if (page.incompleteSearch) throw Error('Drive inventory incomplete. Retry before syncing.');
         for (const file of page.files) {
-          if (file.mimeType === folderType) pending.add(file.id);
-          else if (logPattern.test(file.name) && Number.isSafeInteger(Number(file.size)) && Number(file.size) > 0)
-            files.push(file);
+          if (file.mimeType === folderType) {
+            this.remember(id, file.name, file.id);
+            if (!pending.has(file.id)) pending.set(file.id, [...parts, file.name]);
+          } else if (
+            logPattern.test(file.name) &&
+            Number.isSafeInteger(Number(file.size)) &&
+            Number(file.size) > 0
+          )
+            files.push({ ...file, folders: archiveFolders(parts) });
         }
         pageToken = page.nextPageToken || '';
       } while (pageToken);
@@ -110,7 +190,16 @@ export class Drive {
     if (!response.body) throw Error('Empty Drive response.');
     return response.body;
   }
-  async upload(folder: string, path: string, name: string, robot: string, bytes: number, hash: string) {
+  async upload(
+    folder: string,
+    path: string,
+    name: string,
+    robot: string,
+    bytes: number,
+    hash: string,
+    progress?: (bytes: number, stage?: string) => void
+  ) {
+    progress?.(0, 'start upload');
     const start = await this.request(
       'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,sha256Checksum,size',
       {
@@ -124,7 +213,7 @@ export class Drive {
       }
     );
     const url = start.headers.get('location');
-    if (!url) throw Error('Missing Drive upload session.');
+    if (!url) throw new DriveError('Missing Drive upload session.', 'No upload session');
     const file = await open(path, 'r');
     try {
       let offset = 0;
@@ -132,8 +221,9 @@ export class Drive {
       while (offset < bytes) {
         const length = Math.min(chunk.length, bytes - offset);
         const { bytesRead } = await file.read(chunk, 0, length, offset);
-        if (bytesRead !== length) throw Error('Source file changed.');
+        if (bytesRead !== length) throw new LogFileError('Source file changed.');
         const end = offset + length;
+        progress?.(offset, 'upload chunk');
         const response = await this.request(url, {
           method: 'PUT',
           body: chunk.subarray(0, length),
@@ -141,13 +231,16 @@ export class Drive {
         });
         if (response.status === 308) {
           const next = Number(response.headers.get('range')?.match(/^bytes=0-(\d+)$/)?.[1]) + 1;
-          if (!(next > offset && next <= end && next < bytes)) throw Error('Unexpected Drive upload offset.');
+          if (!(next > offset && next <= end && next < bytes))
+            throw new DriveError('Unexpected Drive upload offset.', 'Invalid 308 acknowledgement');
           offset = next;
+          progress?.(offset);
           continue;
         }
         const uploaded = (await response.json()) as DriveItem;
         if (end !== bytes || Number(uploaded.size) !== bytes || uploaded.sha256Checksum !== hash || !uploaded.id)
-          throw Error('Drive verification failed. Upload kept as .partial.');
+          throw new LogFileError('Drive verification failed. Upload kept as .partial.');
+        progress?.(bytes, 'publish upload');
         // Rename only this newly created object. Never modify earlier team files.
         await this.request(
           api + 'files/' + encodeURIComponent(uploaded.id) + '?supportsAllDrives=true&fields=id',

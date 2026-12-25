@@ -10,9 +10,10 @@ export class LogFileError extends Error {}
 export interface RecordFile extends LogEntry {
   local?: string;
   drive?: string;
+  driveFolders?: string[];
   usb?: string;
 }
-export const publicEntry = ({ local, drive, usb, ...entry }: RecordFile) => entry;
+export const publicEntry = ({ local, drive, driveFolders, usb, ...entry }: RecordFile) => entry;
 export function addFile(
   map: Map<string, RecordFile>,
   source: Source,
@@ -24,6 +25,7 @@ export function addFile(
   if (!file.copies.includes(source)) file.copies.push(source);
   if (source !== 'robot') file[source] = ref;
   map.set(key, file);
+  return file;
 }
 export async function digest(path: string, signal?: AbortSignal) {
   const hash = createHash('sha256');
@@ -72,7 +74,8 @@ export async function receiveFile(
   target: string,
   source: AsyncIterable<Uint8Array>,
   file: Pick<LogEntry, 'bytes' | 'hash'>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  progress?: (bytes: number) => void
 ) {
   const tmp = join(dirname(target), randomUUID() + '.partial');
   const hash = createHash('sha256');
@@ -80,9 +83,10 @@ export async function receiveFile(
   async function* verified() {
     for await (const chunk of source) {
       size += chunk.length;
-      if (size > file.bytes) throw Error('File grew during transfer.');
+      if (size > file.bytes) throw new LogFileError('File grew during transfer.');
       hash.update(chunk);
       yield chunk;
+      progress?.(size);
     }
     if (size !== file.bytes || hash.digest('hex') !== file.hash)
       throw new LogFileError('Incomplete file or checksum mismatch.');

@@ -15,6 +15,7 @@ import { chooseImport, importStatus, runImport } from './import-service';
 import { earlierRuns, liveStatus } from './live-service';
 import { getLibraryItem, listLibrary, saveLibraryItem, storeLibraryItem } from './library-store';
 import { clearRobotLogs, offloadedFiles, offloadStatus, resumeTurbo, resumeTurboOnQuit, runOffload, watchForRobot } from './offload-service';
+import { ioLogLine } from '@shared/io-log';
 import { ioLogFile, ioLogSince } from './io-log';
 import { deleteNote, saveNote } from './notes-store';
 import { addModel, listModels, readModelFile, removeModel } from './robot-models';
@@ -257,6 +258,18 @@ const handlers: DiagnosticsApi = {
   },
   async getIoLog(after) {
     return ioLogSince(Number(after) || 0);
+  },
+  async exportLibraryLog() {
+    const rows = ioLogSince(0).entries.filter(entry => entry.area === 'library');
+    const result = await dialog.showSaveDialog({
+      title: 'Export Log Library activity for this session',
+      defaultPath: 'diagnostics-library-' + new Date().toISOString().slice(0, 10) + '.log',
+      filters: [{ name: 'Log file', extensions: ['log'] }]
+    });
+    if (result.canceled || !result.filePath) return false;
+    const header = `Greybots Diagnostics ${app.getVersion()} · ${process.platform} ${process.arch} · Electron ${process.versions.electron}`;
+    await fs.writeFile(result.filePath, [header, ...rows.map(ioLogLine), ''].join('\n'), 'utf8');
+    return true;
   },
   async showIoLog() {
     // Its folder until there's a line in it.

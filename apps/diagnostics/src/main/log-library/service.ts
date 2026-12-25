@@ -29,10 +29,14 @@ import {
   targetPath,
   type RecordFile
 } from './files';
+import { ioLog } from '../io-log';
+import { failureCode, runBatch } from './batch';
+import type { Drive } from './drive';
 import { canRemember, connection, drive, restoreGoogle, saveGoogle, signIn } from './google';
 
 const state: LibraryState = {
   files: [],
+  transfers: [],
   options: { ...defaults },
   directory: '',
   usbFolder: '',
@@ -66,6 +70,7 @@ export async function libraryState() {
   const directory = dataDirectory(settings);
   if (directory !== rootConfig) {
     rootConfig = directory;
+    state.transfers = [];
     state.options.usbPush = false;
     records.clear();
     state.files = [];
@@ -118,7 +123,7 @@ async function selectUSB() {
   state.options.usbPush = false;
 }
 
-async function inventory(signal: AbortSignal, remote: boolean) {
+async function inventory(signal: AbortSignal, remote: boolean, client: Drive) {
   const settings = await loadSettings();
   const files = new Map<string, RecordFile>();
   state.checked = {};
@@ -134,6 +139,8 @@ async function inventory(signal: AbortSignal, remote: boolean) {
     } catch (e) {
       signal.throwIfAborted();
       state.errors[source] = (e as Error).message;
+      if (source === 'drive' || source === 'local')
+        ioLog({ area: 'library', op: source + ' scan', outcome: 'fail', message: failureCode(e) });
     }
     state.files = Array.from(files.values(), publicEntry);
   };
@@ -219,35 +226,50 @@ async function inventory(signal: AbortSignal, remote: boolean) {
     await scan('drive', async () => {
       const folder = connection()?.folder;
       if (!folder) throw Error('Configure a Drive folder.');
-      for (const f of await drive(signal).list(folder)) {
-        const robot = f.appProperties?.robot;
+      const listing = await client.list(folder, (folders, count) => {
+        state.busy = 'Checking Drive · folder ' + folders + ' · ' + count + ' logs found';
+      });
+      ioLog({ area: 'library', op: 'drive scan', outcome: 'ok', message: listing.length + ' logs found' });
+      for (const f of listing) {
+        const robot = f.folders?.[1]?.match(/^frc\d+$/i)?.[0] ?? f.appProperties?.robot;
         const hash = f.sha256Checksum;
-        addFile(files, 'drive', f.id, {
+        const entry = addFile(files, 'drive', f.id, {
           name: f.name,
           bytes: Number(f.size),
           recorded: f.modifiedTime,
           robot: robot && /^frc\d+$/.test(robot) ? robot : fallback,
           hash: hash && /^[a-f0-9]{64}$/.test(hash) ? hash : undefined
         });
+        entry.driveFolders = f.folders;
       }
     });
   records = files;
 }
 
-async function transfer(store: Destination, direction: 'pull' | 'push', signal: AbortSignal, keys?: string[]) {
+async function transfer(
+  client: Drive,
+  store: Destination,
+  direction: 'pull' | 'push',
+  signal: AbortSignal,
+  keys?: string[]
+) {
   if (!state.options[store] || !state.checked[store] || !state.checked.local) return;
   const pull = direction === 'pull';
-  const source = pull ? store : 'local';
-  const dest = pull ? 'local' : store;
-  const chosen = keys ? new Set(keys) : null;
-  const batch = [...records.values()].filter(
-    (f) => (!chosen || chosen.has(f.key)) && f[source] && !f[dest] && f.bytes
-  );
-  for (const [i, f] of batch.entries()) {
-    signal.throwIfAborted();
-    state.busy =
-      (pull ? 'Pulling from ' : 'Pushing to ') + store + ' ' + (i + 1) + '/' + batch.length + ' · ' + f.name;
-    try {
+  await runBatch(
+    records,
+    store,
+    direction,
+    keys,
+    signal,
+    (progress) => {
+      state.transfers = [
+        progress,
+        ...state.transfers.filter((p) => p.store !== store || p.direction !== direction)
+      ];
+      state.busy = (pull ? 'Pulling from ' : 'Pushing to ') + (store === 'drive' ? 'Google Drive' : 'USB');
+    },
+    ioLog,
+    async (f, update) => {
       if (!f.hash) throw new LogFileError('Missing SHA-256 checksum.');
       checkName(f.name);
       if (pull) {
@@ -257,31 +279,36 @@ async function transfer(store: Destination, direction: 'pull' | 'push', signal: 
             ? 'ctre-hoot'
             : 'driver-station';
         const day = parseLogName(f.name).recorded ?? new Date(f.recorded);
-        const path = await targetPath(state.directory, logPathSegments(f.robot, day, kind, f.name));
-        const stream = store === 'drive' ? await drive(signal).download(f.drive!) : createReadStream(f.usb!);
-        await receiveFile(path, stream, f, signal);
+        const parts =
+          store === 'drive' && f.driveFolders
+            ? [...f.driveFolders, f.name]
+            : logPathSegments(f.robot, day, kind, f.name);
+        const path = await targetPath(state.directory, parts);
+        update(0, 'download');
+        const stream = store === 'drive' ? await client.download(f.drive!) : createReadStream(f.usb!);
+        await receiveFile(path, stream, f, signal, update);
         f.local = relative(state.directory, path).split(sep).join('/');
       } else {
         const path = join(state.directory, f.local!);
         if (store === 'drive') {
           const folder = connection()?.folder;
           if (!folder?.writable) throw Error('Choose a writable folder.');
-          await drive(signal).upload(folder.id, path, f.name, f.robot, f.bytes, f.hash);
+          update(0, 'create folders');
+          const parts = f.local!.split('/');
+          const name = parts.pop()!;
+          checkName(name);
+          const parent = await client.ensureFolders(folder.id, parts);
+          await client.upload(parent, path, name, f.robot, f.bytes, f.hash, update);
         } else {
           const root = await checkVolume();
           const target = await targetPath(root, [usbExportFolder, ...f.local!.split('/')]);
-          await receiveFile(target, createReadStream(path), f, signal);
+          await receiveFile(target, createReadStream(path), f, signal, update);
         }
       }
-      f.copies.push(dest);
+      f.copies.push(pull ? 'local' : store);
       needsRefresh = true;
-    } catch (e) {
-      signal.throwIfAborted();
-      state.errors[store] = f.name + ' · ' + (e as Error).message;
-      // A single bad name or checksum should not prevent backing up unrelated logs.
-      if (!(e instanceof LogFileError)) break;
     }
-  }
+  );
 }
 
 async function setOption(key: keyof StoreOptions, value: boolean) {
@@ -357,13 +384,15 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
       if (action.kind === 'option') await setOption(action.key, action.value);
       await libraryState();
     }
+    if (action !== 'automatic' && ['signOut', 'folder', 'usbFolder'].includes(action.kind)) state.transfers = [];
+    const client = drive(signal);
     needsRefresh = false;
-    await inventory(signal, action !== 'automatic');
+    await inventory(signal, action !== 'automatic', client);
     if (action === 'automatic') {
-      if (state.options.drivePull) await transfer('drive', 'pull', signal);
-      if (state.options.drivePush) await transfer('drive', 'push', signal);
-      if (volume && (await loadSettings()).usbAutoImport) await transfer('usb', 'pull', signal);
-      if (state.options.usbPush) await transfer('usb', 'push', signal);
+      if (state.options.drivePull) await transfer(client, 'drive', 'pull', signal);
+      if (state.options.drivePush) await transfer(client, 'drive', 'push', signal);
+      if (volume && (await loadSettings()).usbAutoImport) await transfer(client, 'usb', 'pull', signal);
+      if (state.options.usbPush) await transfer(client, 'usb', 'push', signal);
     } else if (action.kind === 'transfer') {
       if (
         !['drive', 'usb'].includes(action.store) ||
@@ -371,17 +400,32 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
         !Array.isArray(action.keys)
       )
         throw Error('Invalid transfer.');
-      await transfer(action.store, action.direction, signal, action.keys);
+      await transfer(client, action.store, action.direction, signal, action.keys);
     }
     if (needsRefresh) {
       const failures = { ...state.errors };
-      await inventory(signal, action !== 'automatic');
+      await inventory(signal, action !== 'automatic', client);
       Object.assign(state.errors, failures);
     }
     if (action !== 'automatic' && action.kind === 'transfer') {
       const message = state.errors[action.store] || state.errors.local;
       if (message) throw Error(message);
     }
+  } catch (e) {
+    if (!signal.aborted)
+      ioLog({
+        area: 'library',
+        op:
+          action === 'automatic'
+            ? 'automatic'
+            : ['signIn', 'signOut', 'folder', 'refresh', 'transfer', 'option', 'usbFolder'].includes(action.kind)
+              ? action.kind
+              : 'action',
+        outcome: 'fail',
+        message: failureCode(e)
+      });
+    else ioLog({ area: 'library', op: 'cancel', outcome: 'skip', message: 'Cancelled by user' });
+    if (!signal.aborted) throw e;
   } finally {
     controller = undefined;
     state.busy = '';

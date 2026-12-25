@@ -6,9 +6,10 @@
 //
 // Nothing here may touch Node or the DOM.
 
-export type IoArea = 'robot' | 'driver-station' | 'usb-import' | 'import' | 'usb-export' | 'zip';
+export type IoArea = 'library' | 'robot' | 'driver-station' | 'usb-import' | 'import' | 'usb-export' | 'zip';
 
 export const ioAreaLabels: Record<IoArea, string> = {
+  library: 'Log Library',
   robot: 'Download from bot',
   'driver-station': 'Driver Station logs',
   'usb-import': 'USB import',

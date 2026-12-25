@@ -142,7 +142,7 @@ onMounted(async () => {
   await store.load();
   await read();
   if (!mounted) return;
-  timer = setInterval(() => read().catch((e) => (error.value = String(e))), 2200);
+  timer = setInterval(() => read().catch((e) => (error.value = String(e))), 1000);
   if (!busy.value) await act({ kind: 'refresh' });
 });
 onUnmounted(() => {
@@ -176,17 +176,7 @@ async function changeDirectory() {
   }
 }
 function transfer(id: Destination, direction: 'pull' | 'push') {
-  const keys = picked.value
-    .filter((f) =>
-      direction === 'pull'
-        ? f.copies.includes(id) && !f.copies.includes('local')
-        : f.copies.includes('local') && !f.copies.includes(id)
-    )
-    .map((f) => f.key);
-  if (!keys.length) {
-    error.value = 'No selected files need this transfer.';
-    return;
-  }
+  const keys = picked.value.map((f) => f.key);
   return act({ kind: 'transfer', store: id, direction, keys });
 }
 </script>
@@ -287,12 +277,12 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           <template v-if="active === 'drive'">
             <div>
               <strong>{{ state.account || 'Google Drive' }}</strong>
-              <p>{{ state.folder || 'No destination selected' }}</p>
+              <p>{{ state.folder || 'No archive root selected' }}</p>
               <small v-if="!state.persistent">Session only · Secure storage unavailable</small>
             </div>
             <div v-if="state.account">
-              Pull downloads missing logs from this folder and its subfolders. Push backs up local logs to this
-              folder. <strong v-if="state.folder && !state.writable">Read only</strong>
+              Choose the archive root. Push preserves paths such as logs/frc973/2026-11-07/roborio/. Pull also
+              reads older flat archives. <strong v-if="state.folder && !state.writable">Read only</strong>
             </div>
             <div v-else>
               Select a Desktop OAuth client JSON, then sign in in your browser. Google grants read access across
@@ -346,7 +336,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           @submit.prevent="act({ kind: 'folder', value: folder })"
         >
           <label
-            >Drive folder link or ID
+            >Archive root folder link or ID
             <input v-model.trim="folder" required placeholder="https://drive.google.com/drive/folders/…" /></label
           ><button :disabled="busy">Check and use folder</button
           ><small>Changing folders turns off automatic transfers.</small>
@@ -373,7 +363,45 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           </button>
         </div>
       </div>
-      <p v-if="state.busy" class="warning" role="status">{{ state.busy }}</p>
+      <div v-if="state.busy || state.transfers.length" class="gl-progress">
+        <div class="gl-progress-heading">
+          <strong role="status">{{ state.busy || 'Recent transfers' }}</strong>
+          <button @click="router.push('/debug?area=library')">View transfer log</button>
+        </div>
+        <article v-for="p in state.transfers" :key="p.store + p.direction">
+          <strong
+            >{{ p.store === 'drive' ? 'Drive' : 'USB' }} {{ p.direction }} ·
+            {{ p.automatic ? 'Automatic' : 'Manual' }} ·
+            {{
+              p.status === 'running'
+                ? 'File ' + (p.completed + p.failed + 1) + ' of ' + p.total
+                : p.status === 'completed' && p.failed
+                  ? 'Finished with errors'
+                  : p.status === 'completed' && !p.total
+                    ? 'Nothing to transfer'
+                    : p.status
+            }}
+          </strong>
+          <span v-if="p.status !== 'running'"> · {{ new Date(p.updated).toLocaleTimeString() }}</span>
+          <div v-if="p.status === 'running'" class="gl-current-file">
+            {{ p.current }} · {{ p.stage }} · {{ formatBytes(p.bytes) }} / {{ formatBytes(p.size)
+            }}{{ p.bytes === p.size ? ' · Finalizing…' : '' }}
+            <progress :value="p.bytes" :max="p.size || 1" aria-label="Current file transfer"></progress>
+          </div>
+          <div>
+            {{ p.completed }} of {{ p.total }} transferred · {{ p.skipped }} already present ·
+            {{ p.failed }} failed
+            <span v-if="p.unavailable"> · {{ p.unavailable }} unavailable at source</span>
+            <span v-if="p.status === 'stopped' || p.status === 'cancelled'">
+              · {{ p.total - p.completed - p.failed }} remaining</span
+            >
+          </div>
+          <div v-if="p.failed" role="alert" class="warning">
+            <div v-for="(message, index) in p.errors" :key="index">{{ message }}</div>
+            <div v-if="p.failed > p.errors.length">See the transfer log for additional failures.</div>
+          </div>
+        </article>
+      </div>
       <p v-if="error || state.errors.local" class="warning" role="alert">{{ error || state.errors.local }}</p>
       <template v-for="id in destinations" :key="id">
         <p

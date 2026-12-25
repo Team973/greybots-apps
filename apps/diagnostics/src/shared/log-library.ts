@@ -28,7 +28,25 @@ export interface LogEntry {
   copies: Source[];
   hash?: string;
 }
+export interface TransferProgress {
+  store: Destination;
+  direction: 'pull' | 'push';
+  automatic: boolean;
+  status: 'running' | 'completed' | 'cancelled' | 'stopped';
+  total: number;
+  completed: number;
+  skipped: number;
+  unavailable: number;
+  failed: number;
+  errors: string[];
+  stage?: string;
+  current: string;
+  bytes: number;
+  size: number;
+  updated: string;
+}
 export interface LibraryState {
+  transfers: TransferProgress[];
   files: LogEntry[];
   options: StoreOptions;
   directory: string;

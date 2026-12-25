@@ -660,3 +660,25 @@
 #grey-library .gl-store:first-child .gl-config {
   padding-right: 16px;
 }
+#grey-library .gl-progress {
+  padding: 12px 20px;
+  background: var(--wash);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#grey-library .gl-progress-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+#grey-library .gl-progress article {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+#grey-library .gl-current-file progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--orange);
+}

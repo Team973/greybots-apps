@@ -1,3 +1,5 @@
+import type { TransferProgress } from '@shared/log-library';
+import type { IoLogInput } from '@shared/io-log';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
@@ -5,8 +7,9 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { authorize, desktopClient } from '@main/log-library/oauth';
-import { Drive, folderId } from '@main/log-library/drive';
-import { addFile, checkName, publicEntry, receiveFile, targetPath } from '@main/log-library/files';
+import { Drive, folderId, archiveFolders } from '@main/log-library/drive';
+import { runBatch, DriveError } from '@main/log-library/batch';
+import { LogFileError, addFile, checkName, publicEntry, receiveFile, targetPath } from '@main/log-library/files';
 import { publishFile } from '@main/staged-file';
 import { groupInfo } from '@shared/log-library';
 
@@ -168,4 +171,95 @@ test('identical bytes share a row across stores while filename collisions remain
   assert.deepEqual(row.copies, ['local', 'drive']);
   assert.ok(!('drive' in row));
   assert.equal(groupInfo(row).label, 'Qualification 9');
+});
+
+test('Drive preserves archive paths across scans and reuses created folders for each parent', async (t) => {
+  const folderType = 'application/vnd.google-apps.folder';
+  const nodes: { id: string; parents: string[]; name: string; mimeType: string; size?: string }[] = [
+    { id: 'existing', parents: ['team'], name: 'logs', mimeType: folderType }
+  ];
+  let creates = 0;
+  t.mock.method(globalThis, 'fetch', async (raw: string, init: RequestInit) => {
+    const url = new URL(raw);
+    if (init.method === 'POST') {
+      assert.equal(url.searchParams.get('supportsAllDrives'), 'true');
+      const metadata = JSON.parse(String(init.body));
+      assert.equal(metadata.mimeType, folderType);
+      const id = 'new' + ++creates;
+      nodes.push({ ...metadata, id });
+      return Response.json({ id });
+    }
+    const parent = url.searchParams.get('q')!.split("'")[1];
+    return Response.json({ files: nodes.filter((n) => n.parents[0] === parent) });
+  });
+  const drive = new Drive(async () => 'test', signal);
+  const root = { id: 'team', name: 'Team archive', writable: true, driveId: undefined };
+  await drive.list(root);
+  const path = ['logs', 'frc254', '2026-12-22', 'ctre-hoot'];
+  const parent = await drive.ensureFolders(root.id, path);
+  assert.equal(creates, 3);
+  assert.equal(await drive.ensureFolders(root.id, path), parent);
+  const other = await drive.ensureFolders(root.id, [...path.slice(0, -1), 'roborio']);
+  assert.notEqual(parent, other);
+  assert.equal(creates, 4);
+  nodes.push({
+    id: 'hoot',
+    name: 'test.hoot',
+    parents: [parent],
+    mimeType: 'application/octet-stream',
+    size: '123'
+  });
+  nodes.push({ id: 'legacy', name, parents: ['team'], mimeType: 'application/octet-stream', size: '42' });
+  const files = await drive.list(root);
+  assert.deepEqual(files.find((f) => f.id === 'hoot')?.folders, path);
+  assert.equal(files.find((f) => f.id === 'legacy')?.folders, undefined);
+  assert.equal(await drive.ensureFolders(root.id, path), parent);
+  assert.equal(creates, 4);
+  for (const part of ['..', 'a/b', 'a\\b', 'C:', 'nul', '...', '']) {
+    assert.equal(archiveFolders(['logs', part]), undefined);
+    await assert.rejects(drive.ensureFolders(root.id, ['logs', part]), /Invalid archive/);
+  }
+});
+
+test('a failed third upload distinguishes an isolated failure from a stopped queue and hides private data', async () => {
+  const records = new Map();
+  for (let i = 1; i <= 5; i++) {
+    const f = addFile(records, 'local', 'logs/' + i + '.hoot', {
+      hash: String(i),
+      bytes: 100,
+      name: 'private-' + i + '.hoot',
+      robot: 'frc973',
+      recorded: '2026-12-21'
+    });
+    if (i === 5) f.drive = 'already';
+  }
+  for (const fatal of [true, false]) {
+    const log: IoLogInput[] = [];
+    let result!: TransferProgress;
+    await runBatch(
+      records,
+      'drive',
+      'push',
+      [...records.keys(), 'missing'],
+      signal,
+      (p) => (result = p),
+      (x) => log.push(x),
+      async (f, update) => {
+        update(50, 'upload chunk');
+        assert.equal(result.bytes, 50);
+        if (f.hash === '3') {
+          if (fatal) throw new DriveError('SECRET URL', 'HTTP 429');
+          throw new LogFileError('Drive verification failed.');
+        }
+      }
+    );
+    assert.equal(result.completed, fatal ? 2 : 3);
+    assert.equal(result.failed, 1);
+    assert.equal(result.status, fatal ? 'stopped' : 'completed');
+    assert.equal(result.skipped, 1);
+    assert.equal(result.unavailable, 1);
+    assert.equal(result.total, 4);
+    assert.doesNotMatch(JSON.stringify(log), /private|SECRET/);
+    assert.match(log.find((x) => x.outcome === 'fail')!.message!, fatal ? /HTTP 429/ : /verification/);
+  }
 });
