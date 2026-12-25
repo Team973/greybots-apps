@@ -173,6 +173,9 @@ export interface SignalLogSummary {
 }
 
 export interface DiagnosticsApi {
+  createShare(snapshot: import('./share').Snapshot): Promise<string>;
+  resolveShare(link: string, locate: boolean): Promise<import('./share').Snapshot | null>;
+  takeShare(): Promise<string | null>;
   getAppInfo(): Promise<AppInfo>;
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<SaveSettingsResult>;
@@ -308,6 +311,7 @@ export interface DiagnosticsApi {
 }
 
 export const ipcChannels: (keyof DiagnosticsApi)[] = [
+  'createShare', 'resolveShare', 'takeShare',
   'getAppInfo',
   'getSettings',
   'saveSettings',

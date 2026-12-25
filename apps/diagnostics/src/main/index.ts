@@ -2,6 +2,8 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, shell } 
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { incomingShare } from '@shared/share';
+import { createShare, resolveShare } from './share-service';
 import type { DiagnosticsApi } from '@shared/ipc';
 import { libraryKinds, type LibraryKind } from '@shared/library';
 import { newStarters, outdatedStarter, starterLibrary } from '@shared/starters';
@@ -181,7 +183,20 @@ async function upgradeStarters() {
   if (changed) syncSoon();
 }
 
+let pendingShare = incomingShare(process.argv);
+function receiveShare(args: string[]) {
+  const link = incomingShare(args);
+  if (!link) return;
+  pendingShare = link;
+  mainWindow?.webContents.send('share-request');
+}
 const handlers: DiagnosticsApi = {
+  createShare, resolveShare,
+  async takeShare() {
+    const link = pendingShare;
+    pendingShare = null;
+    return link;
+  },
   async getAppInfo() {
     return { version: app.getVersion(), platform: process.platform };
   },
@@ -456,13 +471,19 @@ const handlers: DiagnosticsApi = {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    receiveShare([url]);
+  });
+  app.on('second-instance', (_event, args) => {
+    receiveShare(args);
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   });
 
   app.whenReady().then(async () => {
+    if (app.isPackaged) app.setAsDefaultProtocolClient('greybots-diagnostics');
     for (const [channel, handler] of Object.entries(handlers)) {
       ipcMain.handle(channel, (_event, ...args: unknown[]) => (handler as (...a: unknown[]) => unknown)(...args));
     }
