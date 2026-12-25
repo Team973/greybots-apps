@@ -439,3 +439,58 @@ test('a global Drive error stops scheduling files and reports already running su
   assert.equal(progress.status, 'stopped');
   assert.equal(batchIndicator(progress), 'attention');
 });
+
+test('live worker changes fill free slots, drain excess workers and wait for late uploads', async () => {
+  const releases: (() => void)[] = [];
+  const claimed: string[] = [];
+  let resize!: (count: number) => void;
+  let watching = false;
+  let progress!: TransferProgress;
+  const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const batch = runBatch(
+    workerFiles(),
+    'drive',
+    'push',
+    undefined,
+    signal,
+    (p) => (progress = p),
+    () => {},
+    (file) =>
+      new Promise<void>((resolve) => {
+        claimed.push(file.key);
+        releases.push(resolve);
+      }),
+    1,
+    (change) => {
+      resize = change;
+      watching = true;
+      return () => {
+        watching = false;
+      };
+    }
+  );
+  assert.equal(progress.active.length, 1);
+  resize(3);
+  assert.equal(progress.active.length, 3);
+  resize(1);
+  assert.equal(progress.active.length, 3);
+  releases[0]();
+  releases[2]();
+  await nextTurn();
+  assert.equal(claimed.length, 3);
+  assert.equal(progress.active.length, 1);
+  assert.ok(watching, 'a worker added after launch still owns the batch');
+  releases[1]();
+  await nextTurn();
+  assert.equal(claimed.length, 4);
+  resize(4);
+  assert.equal(progress.active.length, 4);
+  releases.slice(3, 7).forEach((finish) => finish());
+  await nextTurn();
+  assert.equal(progress.active.length, 1);
+  releases[7]();
+  await batch;
+  assert.equal(watching, false);
+  assert.equal(progress.completed, 8);
+  assert.equal(new Set(claimed).size, 8);
+});

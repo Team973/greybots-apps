@@ -14,7 +14,7 @@ import { filesOfLogs, usbImportFolders, usbExportFolder } from '@shared/usb';
 import { logPathSegments } from '@shared/storage-layout';
 import { dataDirectory, ensureStorageLayout } from '../storage';
 import { signalLogs } from '../signals-service';
-import { loadSettings, storeSettings } from '../settings-store';
+import { loadSettings, storeSettings, watchUploadWorkers } from '../settings-store';
 import { offloadStatus } from '../offload-service';
 import { usbStatus } from '../usb-service';
 import { LocalReader, SftpReader } from '../offload/readers';
@@ -319,7 +319,8 @@ async function transfer(
       f.copies.push(pull ? 'local' : store);
       needsRefresh = true;
     },
-    (await loadSettings()).driveUploadWorkers
+    (await loadSettings()).driveUploadWorkers,
+    watchUploadWorkers
   );
   state.driveActivity = undefined;
 }

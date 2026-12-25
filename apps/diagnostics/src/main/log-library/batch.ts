@@ -35,7 +35,8 @@ export async function runBatch(
   publish: (progress: TransferProgress) => void,
   log: (entry: IoLogInput) => void,
   copy: (file: RecordFile, update: Update) => Promise<void>,
-  uploadWorkers = 1
+  uploadWorkers = 1,
+  watchWorkers?: (resize: (count: number) => void) => () => void
 ) {
   const source = direction === 'pull' ? store : 'local';
   const target = direction === 'pull' ? 'local' : store;
@@ -69,7 +70,8 @@ export async function runBatch(
     elapsedMs: 0,
     updated: new Date().toISOString()
   };
-  const workers = store === 'drive' && direction === 'push' ? driveWorkerCount(uploadWorkers) : 1;
+  const uploading = store === 'drive' && direction === 'push';
+  let workers = uploading ? driveWorkerCount(uploadWorkers) : 1;
   publish(p);
   const op = store + ' ' + direction;
   log({
@@ -92,8 +94,10 @@ export async function runBatch(
   // cancellation and stop scheduling new files on a batch-wide error.
   let nextIndex = 0;
   let halted = false;
+  const canStart = () => !signal.aborted && !halted && nextIndex < batch.length && p.active.length < workers;
   async function worker() {
-    while (!signal.aborted && !halted && nextIndex < batch.length) {
+    // Reducing the limit retires excess workers at file boundaries.
+    while (canStart()) {
       const i = nextIndex++;
       const f = batch[i];
       const active: ActiveFile = { index: i + 1, name: f.name, bytes: 0, size: f.bytes, stage: 'prepare' };
@@ -148,11 +152,29 @@ export async function runBatch(
       }
     }
   }
+  // Each worker claims a slot synchronously before it waits for network I/O.
+  // An increase can therefore fill free slots even if all uploads are blocked.
+  const pending: Promise<void>[] = [];
+  function fillSlots() {
+    while (canStart()) pending.push(worker());
+  }
+  const unsubscribe =
+    uploading && watchWorkers
+      ? watchWorkers((value) => {
+          const limit = driveWorkerCount(value);
+          if (limit === workers || signal.aborted || halted) return;
+          workers = limit;
+          log({ area: 'library', op: 'drive push workers', outcome: 'ok', message: String(workers) });
+          fillSlots();
+        })
+      : undefined;
   try {
-    // Keep the operation lock until every in-flight request has settled.
-    await Promise.all(Array.from({ length: Math.min(workers, batch.length) }, worker));
+    fillSlots();
+    // Include workers started while we were waiting on the previous group.
+    while (pending.length) await Promise.all(pending.splice(0));
     signal.throwIfAborted();
   } finally {
+    unsubscribe?.();
     p.status = signal.aborted ? 'cancelled' : halted ? 'stopped' : 'completed';
     p.elapsedMs = Date.now() - p.started;
     p.updated = new Date().toISOString();

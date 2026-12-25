@@ -186,13 +186,19 @@ function option(key: keyof StoreOptions, value: boolean) {
   if (busy.value && !value) return interrupt({ kind: 'option', key, value });
   return act({ kind: 'option', key, value });
 }
+const savingWorkers = ref(false);
 async function setWorkers(event: Event) {
-  const count = Number((event.target as HTMLSelectElement).value);
+  const select = event.target as HTMLSelectElement;
+  const count = Number(select.value);
+  savingWorkers.value = true;
   try {
     const errors = await store.save({ ...store.settings, driveUploadWorkers: count });
     if (Object.keys(errors).length) error.value = 'Could not save upload worker count.';
   } catch {
     error.value = 'Could not save upload worker count.';
+  } finally {
+    select.value = String(store.settings.driveUploadWorkers);
+    savingWorkers.value = false;
   }
 }
 function transferRate(p: TransferProgress) {
@@ -322,11 +328,18 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
               <small v-if="state.account && !state.persistent">Session only · Secure storage unavailable</small>
               <label class="gl-workers"
                 >Upload workers
-                <select :value="store.settings.driveUploadWorkers" :disabled="busy" @change="setWorkers">
+                <select
+                  :value="store.settings.driveUploadWorkers"
+                  :disabled="savingWorkers || stopping"
+                  @change="setWorkers"
+                >
                   <option v-for="n in maxDriveWorkers" :key="n" :value="n">{{ n }}</option>
                 </select>
               </label>
-              <small>One log per worker. Use 1 on limited Wi-Fi.</small>
+              <small v-if="driveTransfer === 'push'"
+                >Lowering this lets active files finish before starting fewer uploads.</small
+              >
+              <small v-else>One log per worker. Use 1 on limited Wi-Fi.</small>
             </div>
             <div v-if="state.account">
               Choose the archive root. Push preserves paths such as logs/frc973/2026-11-07/roborio/. Pull also
