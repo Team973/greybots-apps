@@ -6,6 +6,7 @@
 // when whole, so a drive pulled out mid-copy leaves no half logs behind, and
 // keeps its last-changed time, which an import falls back on for its day.
 
+import { publishFile } from '../staged-file';
 import { promises as fs } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
@@ -155,8 +156,7 @@ export async function copyLogsToDrive(
             clearInterval(estimating);
           }
           await fs.utimes(part, source.modified, source.modified);
-          await fs.rm(target, { force: true });
-          await fs.rename(part, target);
+          await publishFile(part, target, source.size);
         } catch (error) {
           // A copy just stopped can hold the file for a moment.
           await fs.rm(part, { force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});

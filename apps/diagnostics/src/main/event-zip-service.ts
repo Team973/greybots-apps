@@ -2,6 +2,7 @@
 // person picks. Written beside it as .part and renamed once done, so a zip
 // cancelled or cut short doesn't look whole. One at a time.
 
+import { publishFile } from './staged-file';
 import { app, BrowserWindow, dialog } from 'electron';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
@@ -95,7 +96,7 @@ async function zipTo(path: string, directory: string, files: string[], options: 
         message: file.message ?? `${formatBytes(file.compressed ?? 0)} zipped, as ${file.name}`
       })
     });
-    await fs.rename(part, path);
+    await publishFile(part, path);
     ioLog({ area: 'zip', op: 'save', outcome: 'ok', path, bytes: result.bytesOut });
     last = {
       path,

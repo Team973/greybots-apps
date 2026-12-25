@@ -154,6 +154,16 @@ async function copyAndImport() {
     assert.ok(seen.at(-1)!.since, 'when copying started');
     assert.ok((await fs.readFile(join(root, 'drive2', usbExportFolder, ...big.split('/')))).equals(bytes), 'every byte where it belongs');
 
+    // A copy API returning early must leave the last complete backup intact.
+    const backup = join(root, 'drive2', usbExportFolder, ...big.split('/'));
+    await fs.writeFile(backup, 'previous');
+    const truncated = await copyLogsToDrive(here, [big], join(root, 'drive2'), () => {}, () => {}, {
+      copyFile: async (_, to) => fs.writeFile(to, 'short')
+    });
+    assert.equal(truncated.failed.length, 1);
+    assert.equal(await fs.readFile(backup, 'utf8'), 'previous');
+    await assert.rejects(fs.stat(backup + '.part'), { code: 'ENOENT' });
+
     // Part way through a file, at the speed so far: never past (nearly) its
     // end, so it doesn't look done before it is.
     assert.equal(estimateFileBytes(500, 10_000_000, 100_000_000), 5_000_000);

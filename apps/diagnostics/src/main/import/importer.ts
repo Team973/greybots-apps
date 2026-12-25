@@ -12,6 +12,7 @@
 //   4. otherwise, the team the person gave (Settings' to start with), and
 //      the result says it was assumed.
 
+import { publishFile } from '../staged-file';
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import type { Readable } from 'node:stream';
@@ -323,7 +324,7 @@ export async function importLogs(dataDirectory: string, paths: string[], options
           continue;
         } else {
           await fs.mkdir(dirname(target), { recursive: true });
-          await fs.rename(part, target);
+          await publishFile(part, target, candidate.size);
         }
         index.files[indexKey('import', candidate.from, localPath)] = {
           robot,

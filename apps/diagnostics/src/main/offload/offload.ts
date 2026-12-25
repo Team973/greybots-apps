@@ -1,3 +1,4 @@
+import { publishFile } from '../staged-file';
 import { createWriteStream, promises as fs } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { Transform } from 'node:stream';
@@ -423,10 +424,10 @@ export async function offloadLogs(
     const written = await sizeOf(part);
     if (written !== file.size) throw new Error(`got ${written ?? 0} of ${file.size} bytes`);
 
-    await fs.rename(part, target);
     // The robot's time for the file, not when it was pulled: logs with no time
     // in their name are ordered by it.
-    await fs.utimes(target, file.modified, file.modified).catch(() => undefined);
+    await fs.utimes(part, file.modified, file.modified).catch(() => undefined);
+    await publishFile(part, target, file.size);
     delete index.partials[key];
     record(download);
     result.copied += 1;
