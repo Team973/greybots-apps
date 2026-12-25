@@ -2,6 +2,9 @@
 # code signed yet, so Windows and macOS warn on first launch (docs/design.md).
 appId: com.team973.diagnostics
 productName: Greybots Diagnostics
+protocols:
+  - name: Greybots Diagnostics shared view
+    schemes: [greybots-diagnostics]
 directories:
   output: release
   buildResources: build
@@ -17,6 +20,7 @@ win:
 linux:
   target: AppImage
   category: Development
+  mimeTypes: [x-scheme-handler/greybots-diagnostics]
 mac:
   target:
     - target: dmg

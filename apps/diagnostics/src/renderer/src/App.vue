@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { onMounted, ref, shallowRef } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
 import { useViewModeStore } from '@greybots/common/stores/view-mode-store';
 
 import { liveSessions } from '@shared/live';
 import { shortcutFromPress } from '@shared/shortcuts';
+import ShareDialog from '@/components/ShareDialog.vue';
+import type { Snapshot } from '@shared/share';
 import NavBar from '@/components/NavBar.vue';
 import { useSettingsStore } from '@/stores/settings-store';
 
@@ -22,6 +24,14 @@ viewMode.updateDarkMode();
 // page picks the session up from the address.
 const router = useRouter();
 const route = useRoute();
+const initial = shallowRef<Snapshot>();
+const revision = ref(0);
+async function openShared(view: Snapshot) {
+  initial.value = view;
+  revision.value++;
+  await router.push('/signals');
+}
+router.afterEach(to => { if (to.name !== 'signals') initial.value = undefined; });
 const settings = useSettingsStore();
 onMounted(() => settings.load());
 window.addEventListener('keydown', (event) => {
@@ -38,8 +48,12 @@ window.addEventListener('keydown', (event) => {
   <RouterView v-if="route.meta.bare" />
   <template v-else>
     <NavBar />
+    <ShareDialog @open="openShared" />
     <main class="main-content">
-      <RouterView />
+      <RouterView v-slot="{ Component }">
+        <component v-if="route.name === 'signals'" :is="Component" :key="revision" :initial-view="initial" />
+        <component v-else :is="Component" />
+      </RouterView>
     </main>
   </template>
 </template>

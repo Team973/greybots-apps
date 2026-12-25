@@ -8,6 +8,7 @@ declare global {
   interface Window {
     // Put there by the preload script (src/preload/index.ts).
     diagnostics: DiagnosticsApi;
+    onShareRequest: (receive: () => void) => () => void;
     droppedFiles: { pathFor(file: File): string };
   }
 }

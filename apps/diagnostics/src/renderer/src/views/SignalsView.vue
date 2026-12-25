@@ -33,6 +33,11 @@ import { palette } from '@/palette';
 import { allLevels, eventColor, eventLevels, isProblem, noteEvent, shownEvent, type EventFilter } from '@/review';
 import { maxTraces, usePlotStore, type AxisSide, type BandSide, type PlotTarget, type TraceColor } from '@/stores/plot-store';
 
+import type { Snapshot } from '@shared/share';
+import { captureChart } from '@/sharing';
+
+const props = defineProps<{ initialView?: Snapshot }>();
+let initial = props.initialView;
 const plotStore = usePlotStore();
 const settingsStore = useSettingsStore();
 const viewMode = useViewModeStore();
@@ -350,7 +355,18 @@ async function openLog() {
   plotStore.logId = selectedLog.value;
   opening.value = true;
   try {
-    summary.value = await window.diagnostics.openSignalLog(selectedLog.value);
+    const opened = await window.diagnostics.openSignalLog(selectedLog.value);
+    if (selectedLog.value !== opened.id) return;
+    summary.value = opened;
+    if (initial?.logId === opened.id) {
+      fitMatchPending = false;
+      plotStore.applyView(initial.layout, key => key);
+      plotStore.showTab(plotStore.panels[initial.tab - 1]?.id ?? 'line');
+      eventFilter.value = { kinds: initial.layout.eventKinds ?? [], levels: initial.levels, routine: initial.routine };
+      plotStore.setView([initial.start, initial.end]);
+      pin.value = initial.cursor;
+      initial = undefined;
+    }
     if (isLive.value) pollLive();
     if (logs.value?.find((log) => log.id === selectedLog.value)?.hoots.length) pollHoots();
     loadEvents();
@@ -899,6 +915,24 @@ function storedFilter(): EventFilter {
   return { kinds: all.filter((k) => !quietKinds.includes(k)), levels: allLevels(), routine: false };
 }
 const eventFilter = ref<EventFilter>(storedFilter());
+
+watch([summary, selectedFile], () => {
+  captureChart.value = summary.value && selectedFile.value?.localPath ? shareChart : undefined;
+});
+onUnmounted(() => { if (captureChart.value === shareChart) captureChart.value = undefined; });
+
+function shareChart(): Snapshot {
+  if (!summary.value) throw Error('Open a log first.');
+  const [start, end] = view.value;
+  const snapshot: Snapshot = {
+    version: 2, logId: summary.value.id, start, end,
+    cursor: pin.value !== null && pin.value >= start && pin.value <= end ? pin.value : null,
+    layout: currentView({ type: 'all' }),
+    tab: plotStore.panels.findIndex(p => p.id === plotStore.activeTab) + 1,
+    levels: eventFilter.value.levels, routine: eventFilter.value.routine
+  };
+  return JSON.parse(JSON.stringify(snapshot));
+}
 watch(eventFilter, (value) => localStorage.setItem('signals.eventFilter', JSON.stringify(value)));
 
 const allEvents = computed<LogEvent[]>(() =>
@@ -1096,9 +1130,13 @@ onUnmounted(() => window.removeEventListener('keydown', onReviewKey));
 // last open, here or before the app was closed.
 async function loadLogs() {
   [logs.value, earlierRuns.value] = await Promise.all([window.diagnostics.getSignalLogs(), window.diagnostics.getEarlierRuns()]);
-  const wanted = selectedLog.value || plotStore.logId;
+  const wanted = selectedLog.value || initial?.logId || plotStore.logId;
   const there = isLiveNow(wanted) || logs.value.some((log) => log.id === wanted) ||
     earlierRuns.value.some((run) => run.id === wanted);
+  if (initial && !there) {
+    openError.value = 'Shared WPILOG is unavailable.';
+    return;
+  }
   selectedLog.value = there ? wanted : (robotLogs.value[0] ?? logs.value[0])?.id ?? '';
 }
 

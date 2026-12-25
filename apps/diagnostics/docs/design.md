@@ -242,6 +242,22 @@ Few records for a signal usually means it rarely changed, not that data is missi
 
 **What's not in data logs.** Team 973's data logs carry battery, CAN bus, rails, CPU temperature, gyro, poses, and module targets. Motor temperatures, currents, and faults are in the CTRE Hoot logs (below).
 
+### Sharing an offline Signals view
+
+With a WPILOG open, **Get Share Link 📋** copies the current chart layout,
+active tab, event filters, time range and pin. Send the WPILOG separately
+if the recipient doesn't have it. Anyone with the link can read the view
+settings, including signal names. The link omits file paths, notes and log data.
+
+Paste the link into **Go To Share Link 📋** or open it with the installed app.
+Diagnostics looks for a local WPILOG by size and SHA-256, so renaming a file
+is fine. **Locate WPILOG…** checks and imports a copy if needed. Companion
+files and custom models must be available separately.
+
+The app reads a compressed versioned snapshot from the `#view=` fragment of
+a `greybots-diagnostics://open/` link. Pasted HTTP(S) links with the same
+fragment work offline too. Diagnostics never visits their addresses.
+
 ## CTRE Hoot logs
 
 Hoot logs (`.hoot`) are CTRE's format for what Phoenix devices report: TalonFXs, CANcoders, and the Pigeon, with about 110 signals per TalonFX at up to 250 Hz. They're read with CTRE's **owlet** tool, which converts them to `.wpilog` for the signal framework. AdvantageScope reads them the same way (`src/main/electron/owletInterface.ts` there).

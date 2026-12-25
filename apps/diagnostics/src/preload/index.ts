@@ -16,3 +16,9 @@ contextBridge.exposeInMainWorld('diagnostics', api);
 contextBridge.exposeInMainWorld('droppedFiles', {
   pathFor: (file: File) => webUtils.getPathForFile(file)
 });
+
+contextBridge.exposeInMainWorld('onShareRequest', (receive: () => void) => {
+  const handler = () => receive();
+  ipcRenderer.on('share-request', handler);
+  return () => { ipcRenderer.removeListener('share-request', handler); };
+});

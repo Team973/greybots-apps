@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import { useViewModeStore } from '@greybots/common/stores/view-mode-store';
 
+import { captureChart, shareRequest, openRequest } from '@/sharing';
 import type { OffloadStatus } from '@shared/offload';
 
 const viewMode = useViewModeStore();
@@ -51,6 +52,8 @@ const interrupted = computed(() => !!offload.value && !offload.value.running && 
     <RouterLink to="/export" class="nav-button">Log Export</RouterLink>
     <RouterLink to="/debug" class="nav-button" title="Every file operation while logs come in or go out">Debug</RouterLink>
     <RouterLink to="/settings" class="nav-button">Settings</RouterLink>
+    <button v-if="captureChart" id="share" class="nav-button" @click="shareRequest = captureChart()">Get Share Link 📋</button>
+    <button class="nav-button" @click="openRequest = ''">Go To Share Link 📋</button>
     <RouterLink id="robot-status" to="/import" class="robot-badge" :class="robot.state" :title="robot.title">
       <span class="dot" aria-hidden="true"></span>{{ robot.label }}<span v-if="interrupted" class="interrupted"> · Download interrupted</span>
     </RouterLink>
@@ -72,6 +75,8 @@ const interrupted = computed(() => !!offload.value && !offload.value.running && 
   left: 0;
   right: 0;
   height: 64px;
+  overflow-x: auto;
+  white-space: nowrap;
   z-index: 10;
   display: flex;
   align-items: center;
@@ -167,5 +172,18 @@ const interrupted = computed(() => !!offload.value && !offload.value.running && 
   padding: 6px 10px;
   font-size: 1.15rem;
   line-height: 1;
+}
+@media (max-width: 1280px) {
+  .nav { gap: 3px; padding: 0 8px; }
+  .nav-button { padding: 8px 6px; }
+  .brand { font-size: 1.1rem; }
+}
+@media (max-width: 1220px) {
+  .nav { font-size: 0.9rem; }
+  .nav-button { padding: 8px 4px; }
+}
+@media (max-width: 1080px) {
+  .brand { display: none; }
+  .spacer { flex: 0; }
 }
 </style>
