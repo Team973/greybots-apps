@@ -18,6 +18,7 @@ const store = useSettingsStore();
 const api = window.diagnostics;
 const state = shallowRef<LibraryState>();
 const working = ref(false);
+const stopping = ref(false);
 const error = ref('');
 const active = ref<Source>();
 const folder = ref('');
@@ -31,7 +32,26 @@ const stores = [
 const destinations: Destination[] = ['drive', 'usb'];
 const enabled = (id: Source) => id === 'local' || !!state.value?.options[id];
 const sources = computed(() => stores.filter((s) => enabled(s.id)));
-const busy = computed(() => working.value || !!state.value?.busy);
+const busy = computed(() => stopping.value || working.value || !!state.value?.busy);
+const driveTransfer = computed(() => {
+  const activity = state.value?.driveActivity;
+  return activity === 'push' || activity === 'pull' ? activity : undefined;
+});
+function locked(key: keyof StoreOptions) {
+  return busy.value && (stopping.value || !state.value?.driveActivity || !state.value.options[key]);
+}
+// A stop must bypass the pending action's busy flag without clearing it.
+async function interrupt(action: LibraryAction) {
+  stopping.value = true;
+  try {
+    await api.libraryAction(action);
+  } catch (e) {
+    error.value = String(e).replace(/^.*?Error: (?:Error: )?/, '');
+  } finally {
+    await read();
+    stopping.value = false;
+  }
+}
 const search = ref(''),
   year = ref(''),
   event = ref(''),
@@ -159,6 +179,7 @@ function option(key: keyof StoreOptions, value: boolean) {
           : 'Back up all local logs to the selected USB folder';
     if (!confirm(target + ' automatically, including future logs?')) return;
   }
+  if (busy.value && !value) return interrupt({ kind: 'option', key, value });
   return act({ kind: 'option', key, value });
 }
 async function changeDirectory() {
@@ -212,7 +233,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             type="checkbox"
             role="switch"
             :aria-label="'Enable ' + s.name"
-            :disabled="busy"
+            :disabled="s.id === 'drive' ? locked('drive') : busy"
             :checked="enabled(s.id)"
             @click.prevent="
               s.id === 'drive' && !state.account ? (active = 'drive') : option(s.id, !enabled(s.id))
@@ -224,7 +245,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             <label v-if="s.id === 'drive'"
               ><input
                 type="checkbox"
-                :disabled="busy || !enabled(s.id) || !state.folder"
+                :disabled="locked('drivePull') || !enabled(s.id) || !state.folder"
                 :checked="state.options.drivePull"
                 @click.prevent="option('drivePull', !state.options.drivePull)"
               />↓ Pull</label
@@ -248,7 +269,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             <label v-if="s.id === 'drive'"
               ><input
                 type="checkbox"
-                :disabled="busy || !enabled(s.id) || !state.writable"
+                :disabled="locked('drivePush') || !enabled(s.id) || !state.writable"
                 :checked="state.options.drivePush"
                 @click.prevent="option('drivePush', !state.options.drivePush)"
               />↑ Push</label
@@ -286,8 +307,8 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             </div>
             <div v-else>
               Choose a Desktop OAuth client JSON and sign in through your browser. Your system may ask to unlock
-              secure storage to remember your sign-in. Google grants read access across
-              Drive and write access to app files. Only the chosen folder is scanned.
+              secure storage to remember your sign-in. Google grants read access across Drive and write access to
+              app files. Only the chosen folder is scanned.
             </div>
             <div class="gl-actions">
               <button v-if="!state.account" :disabled="busy" @click="act({ kind: 'signIn' })">
@@ -351,8 +372,18 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           <h2>Log Library</h2>
           <small>{{ countFiles(visible.length) }} · {{ sum(visible.map((r) => r.file)) }}</small>
         </div>
-        <button v-if="busy" @click="api.libraryAction({ kind: 'cancel' })">Cancel</button
-        ><button v-else @click="act({ kind: 'refresh' })">↻ Refresh</button>
+        <button
+          v-if="driveTransfer"
+          class="gl-stop"
+          :disabled="stopping"
+          @click="
+            interrupt({ kind: 'option', key: driveTransfer === 'push' ? 'drivePush' : 'drivePull', value: false })
+          "
+        >
+          {{ stopping ? 'Stopping…' : driveTransfer === 'push' ? 'Stop upload' : 'Stop download' }}
+        </button>
+        <button v-else-if="busy" :disabled="stopping" @click="interrupt({ kind: 'cancel' })">Cancel</button>
+        <button v-else @click="act({ kind: 'refresh' })">↻ Refresh</button>
         <div class="gl-tabs">
           <button
             v-for="tab in ['Matches', 'Files'] as const"
@@ -368,6 +399,12 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
         <div class="gl-progress-heading">
           <strong role="status">{{ state.busy || 'Recent transfers' }}</strong>
           <button @click="router.push('/debug?area=library')">View transfer log</button>
+        </div>
+        <div
+          v-if="driveTransfer && (driveTransfer === 'push' ? state.options.drivePush : state.options.drivePull)"
+        >
+          Stopping also turns off automatic {{ driveTransfer === 'push' ? 'Push' : 'Pull' }} until you turn it back
+          on.
         </div>
         <article v-for="p in state.transfers" :key="p.store + p.direction">
           <strong

@@ -30,6 +30,12 @@ Library downloads and USB copies stream into a temporary sibling ending in `.par
 
 Drive uploads use [resumable sessions](https://developers.google.com/workspace/drive/api/guides/manage-uploads) with sequential chunks up to 8 MiB. The final name appears only after Drive reports the expected size and SHA-256. Failed verification or rename can leave a `.partial` object that the library ignores. Retry starts a new upload. Restart recovery and parallel transfers are future work. Drive downloads require a SHA-256 checksum. Choose the **archive root** above `logs/`. A local file under `logs/frc973/2026-11-07/ctre-hoot/` goes into the same folders below that root. Diagnostics reuses existing folders, creates missing ones and restores safe paths under `logs/` on download. Older flat uploads stay in place and count as existing copies by checksum. For those files the app derives a local path from the available metadata.
 
+## Stopping Drive transfers on limited Wi-Fi
+
+Use **Stop upload** or **Stop download** in Log Library to interrupt the active request and the rest of its batch. This also switches off automatic Push or Pull for that direction. Unchecking the corresponding box has the same effect. Switching off Google Drive stops Drive transfers and keeps your account and direction settings for when you enable it again.
+
+Completed files stay in place. An upload already being finalized may finish or leave a `.partial` file. To continue, repeat the selected transfer or re-enable the automatic direction. The library skips completed copies and starts an unfinished file from the beginning.
+
 ## Troubleshooting a stopped transfer
 
 The library shows the current file, stage, acknowledged upload bytes and totals. Counts are for unique log contents. Already present files are skipped. A file-specific error such as a checksum mismatch allows the next file to run. A network, quota or authorization failure can stop a batch. After correcting the problem, select the files again and repeat the transfer. Completed files will be skipped.

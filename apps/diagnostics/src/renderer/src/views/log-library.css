@@ -682,3 +682,9 @@
   width: 100%;
   accent-color: var(--orange);
 }
+#grey-library .gl-title > button.gl-stop {
+  border: 1px solid currentColor;
+  border-radius: 20px;
+  padding: 7px 14px;
+  font-weight: 650;
+}

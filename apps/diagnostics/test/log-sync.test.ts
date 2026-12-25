@@ -263,3 +263,68 @@ test('a failed third upload distinguishes an isolated failure from a stopped que
     assert.match(log.find((x) => x.outcome === 'fail')!.message!, fatal ? /HTTP 429/ : /verification/);
   }
 });
+
+test('stopping a Drive batch interrupts the active PUT without publishing or starting another file', async (t) => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'library-stop-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = join(dir, name);
+  await fs.writeFile(file, 'abcdef');
+  const controller = new AbortController();
+  const drive = new Drive(async () => 'token', controller.signal);
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    calls.push(init.method!);
+    if (init.method === 'POST') {
+      return new Response(null, { headers: { location: 'https://www.googleapis.com/session' } });
+    }
+    assert.equal(init.method, 'PUT');
+    const request = init.signal!;
+    const pending = new Promise<Response>((_, reject) =>
+      request.addEventListener('abort', () => reject(request.reason), { once: true })
+    );
+    controller.abort();
+    assert.equal(request.aborted, true);
+    return pending;
+  });
+  const records = new Map();
+  for (const id of ['first', 'second']) {
+    addFile(records, 'local', id, { name, robot: 'frc973', bytes: 6, hash: id, recorded: '2026-11-07' });
+  }
+  let progress!: TransferProgress;
+  await assert.rejects(
+    runBatch(
+      records,
+      'drive',
+      'push',
+      undefined,
+      controller.signal,
+      (p) => (progress = p),
+      () => {},
+      async () => drive.upload('root', file, name, 'frc973', 6, hash('abcdef'))
+    ),
+    { name: 'AbortError' }
+  );
+  assert.equal(progress.status, 'cancelled');
+  assert.equal(progress.total, 2);
+  assert.equal(progress.failed, 0);
+  assert.equal(progress.completed, 0);
+  await assert.rejects(drive.download('another'), { name: 'AbortError' });
+  assert.deepEqual(calls, ['POST', 'PUT']);
+});
+
+test('cancelling a download removes its staged bytes before any final name appears', async (t) => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'library-stop-download-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const controller = new AbortController();
+  async function* chunks() {
+    yield Buffer.from('abc');
+    yield Buffer.from('def');
+  }
+  await assert.rejects(
+    receiveFile(join(dir, name), chunks(), { bytes: 6, hash: hash('abcdef') }, controller.signal, () =>
+      controller.abort()
+    ),
+    { name: 'AbortError' }
+  );
+  assert.deepEqual(await fs.readdir(dir), []);
+});

@@ -80,6 +80,7 @@ export class Drive {
     private signal: AbortSignal
   ) {}
   private async request(url: string, init: RequestInit = {}) {
+    this.signal.throwIfAborted();
     if (new URL(url).origin !== 'https://www.googleapis.com') throw Error('Unexpected Drive endpoint.');
     const headers = new Headers(init.headers);
     headers.set('Authorization', 'Bearer ' + (await this.access()));
@@ -219,6 +220,7 @@ export class Drive {
       let offset = 0;
       const chunk = Buffer.alloc(Math.min(bytes, 8 * 1024 * 1024));
       while (offset < bytes) {
+        this.signal.throwIfAborted();
         const length = Math.min(chunk.length, bytes - offset);
         const { bytesRead } = await file.read(chunk, 0, length, offset);
         if (bytesRead !== length) throw new LogFileError('Source file changed.');

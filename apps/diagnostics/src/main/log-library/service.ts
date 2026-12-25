@@ -50,6 +50,9 @@ const state: LibraryState = {
   checked: {}
 };
 let controller: AbortController | undefined;
+// A stop can arrive over IPC while the main operation awaits Drive. Keep
+// the operation lock until its preference write has finished as well.
+let savingStop: Promise<void> | undefined;
 let needsRefresh = false;
 let rootConfig = '';
 let records = new Map<string, RecordFile>();
@@ -130,6 +133,8 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive) {
   state.files = [];
   const fallback = 'frc' + settings.teamNumber;
   const scan = async (source: Source, read: () => Promise<void>) => {
+    signal.throwIfAborted();
+    if (source === 'drive') state.driveActivity = 'scan';
     state.busy = 'Checking ' + source + ' logs…';
     delete state.errors[source];
     delete state.checked[source];
@@ -142,6 +147,7 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive) {
       if (source === 'drive' || source === 'local')
         ioLog({ area: 'library', op: source + ' scan', outcome: 'fail', message: failureCode(e) });
     }
+    state.driveActivity = undefined;
     state.files = Array.from(files.values(), publicEntry);
   };
   await scan('local', async () => {
@@ -254,6 +260,7 @@ async function transfer(
   keys?: string[]
 ) {
   if (!state.options[store] || !state.checked[store] || !state.checked.local) return;
+  signal.throwIfAborted();
   const pull = direction === 'pull';
   await runBatch(
     records,
@@ -262,6 +269,7 @@ async function transfer(
     keys,
     signal,
     (progress) => {
+      state.driveActivity = store === 'drive' ? direction : undefined;
       state.transfers = [
         progress,
         ...state.transfers.filter((p) => p.store !== store || p.direction !== direction)
@@ -309,6 +317,7 @@ async function transfer(
       needsRefresh = true;
     }
   );
+  state.driveActivity = undefined;
 }
 
 async function setOption(key: keyof StoreOptions, value: boolean) {
@@ -336,13 +345,56 @@ async function setOption(key: keyof StoreOptions, value: boolean) {
   });
 }
 
+type DriveSwitch = 'drive' | 'drivePush' | 'drivePull';
+
+async function stopDrive(key: DriveSwitch) {
+  const session = connection();
+  if (!session || !controller || !state.driveActivity) return;
+  const field = key === 'drive' ? 'enabled' : key === 'drivePush' ? 'push' : 'pull';
+  if (field === 'enabled' || field === state.driveActivity || state.driveActivity === 'scan') {
+    controller.abort();
+    state.busy = 'Stopping Google Drive…';
+  }
+  // Disable in memory before doing disk I/O so even a failed save can't
+  // restart the transfer on the next automatic check.
+  if (!session[field]) return;
+  session[field] = false;
+  state.options[key] = false;
+  if (key === 'drive') {
+    delete state.checked.drive;
+    delete state.errors.drive;
+    state.files = state.files
+      .map((f) => ({ ...f, copies: f.copies.filter((c) => c !== 'drive') }))
+      .filter((f) => f.copies.length);
+  }
+  ioLog({ area: 'library', op: 'disable ' + key, outcome: 'ok' });
+  savingStop = saveGoogle(session);
+  try {
+    await savingStop;
+  } catch {
+    throw Error('Drive setting changed for this session only. Could not save it for the next launch.');
+  } finally {
+    savingStop = undefined;
+  }
+}
+
 export async function libraryAction(action: LibraryAction | 'automatic') {
   if (action !== 'automatic' && action.kind === 'cancel') {
+    if (!savingStop && (state.driveActivity === 'pull' || state.driveActivity === 'push'))
+      return stopDrive(state.driveActivity === 'pull' ? 'drivePull' : 'drivePush');
     controller?.abort();
     return;
   }
   if (controller) {
     if (action === 'automatic') return;
+    if (
+      !savingStop &&
+      state.driveActivity &&
+      action.kind === 'option' &&
+      action.value === false &&
+      (action.key === 'drive' || action.key === 'drivePull' || action.key === 'drivePush')
+    )
+      return stopDrive(action.key);
     throw Error('A library operation is still running.');
   }
   controller = new AbortController();
@@ -402,6 +454,7 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
         throw Error('Invalid transfer.');
       await transfer(client, action.store, action.direction, signal, action.keys);
     }
+    signal.throwIfAborted();
     if (needsRefresh) {
       const failures = { ...state.errors };
       await inventory(signal, action !== 'automatic', client);
@@ -427,6 +480,9 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
     else ioLog({ area: 'library', op: 'cancel', outcome: 'skip', message: 'Cancelled by user' });
     if (!signal.aborted) throw e;
   } finally {
+    state.driveActivity = undefined;
+    // The stop request reports persistence errors to its own caller.
+    if (savingStop) await savingStop.catch(() => {});
     controller = undefined;
     state.busy = '';
   }

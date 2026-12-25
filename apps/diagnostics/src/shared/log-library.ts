@@ -57,6 +57,7 @@ export interface LibraryState {
   folder: string;
   writable: boolean;
   busy: string;
+  driveActivity?: 'scan' | 'pull' | 'push';
   errors: Partial<Record<Source, string>>;
   checked: Partial<Record<Source, string>>;
 }
