@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 
 import { phaseClock, phaseLabels, type ClockMode, type MatchPhase } from '@shared/events';
-import type { SignalSeries } from '@shared/signals';
+import type { SignalSeries, SignalValue } from '@shared/signals';
 import type { ChartSnapshot } from '@/chart-image';
 
 export interface ChartLine {
@@ -15,6 +15,7 @@ export interface ChartLine {
   axis: string;
   // In a band: above the plot or below it.
   band: 'top' | 'bottom';
+  pinValue?: SignalValue;
   series: SignalSeries | null;
 }
 
@@ -230,9 +231,13 @@ function valueAt(series: SignalSeries, t: number): { index: number } | null {
 }
 
 function formatValue(line: ChartLine, index: number): string {
+  return formatSample(line, line.series!.values[index]);
+}
+
+function formatSample(line: ChartLine, v: SignalValue): string {
+  if (v === null) return '—';
+  if (typeof v === 'string') return v;
   const series = line.series!;
-  if (series.kind === 'string') return (series.values as string[])[index];
-  const v = (series.values as Float64Array)[index];
   if (series.kind === 'boolean') return v ? 'true' : 'false';
   const text = Math.abs(v) >= 1000 || v === Math.trunc(v) ? v.toFixed(0) : v.toPrecision(4);
   return line.unit ? `${text} ${line.unit}` : text;
@@ -291,14 +296,15 @@ const shownPhases = computed(() => props.phases
 const phaseText = (t: number) => phaseClock(props.phases, t, props.clockMode);
 
 // Every signal's value at time t, from what's been read (the span shown).
-function rowsAt(t: number) {
+function rowsAt(t: number, pinned = false) {
   return props.lines
     .filter((line) => line.series)
     .map((line) => {
       const at = valueAt(line.series!, t);
       const scale = scales.value.get(line.axis);
-      const y = at && scale && line.axis !== 'lanes' ? scale.y((line.series!.values as Float64Array)[at.index]) : null;
-      return { key: line.key, label: line.label, color: line.color, value: at ? formatValue(line, at.index) : '—', y };
+      const value = pinned && line.pinValue !== undefined ? line.pinValue : at ? line.series!.values[at.index] : null;
+      const y = typeof value === 'number' && scale && line.axis !== 'lanes' ? scale.y(value) : null;
+      return { key: line.key, label: line.label, color: line.color, value: formatSample(line, value), y };
     });
 }
 
@@ -320,7 +326,7 @@ const pinRows = shallowRef<ReturnType<typeof rowsAt>>([]);
 const pinInView = computed(() => pin.value !== null && pin.value >= props.view[0] && pin.value <= props.view[1]);
 watch([pin, () => props.lines, () => props.view], () => {
   if (pin.value === null) pinRows.value = [];
-  else if (pinInView.value) pinRows.value = rowsAt(pin.value);
+  else if (pinInView.value) pinRows.value = rowsAt(pin.value, true);
 }, { immediate: true });
 const pinReadout = computed(() => {
   if (pin.value === null) return null;
