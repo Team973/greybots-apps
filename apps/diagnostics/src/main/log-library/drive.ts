@@ -45,13 +45,21 @@ export function archiveFolders(parts: string[]) {
   return parts;
 }
 
+// Reuse a recent complete scan across actions, including the folder IDs
+// required to upload into the same tree. Never cache tokens or abort signals.
+export class DriveIndex {
+  children = new Map<string, Map<string, string>>();
+  listing?: { root: string; at: number; files: (DriveItem & { folders?: string[] })[] };
+  recent(root: string) {
+    const cached = this.listing;
+    if (cached?.root === root && Date.now() - cached.at < 30000) return cached.files;
+  }
+}
+
 export class Drive {
-  // One instance per inventory and transfer batch. Parent IDs distinguish
-  // identically named folders on separate robots and days.
-  private children = new Map<string, Map<string, string>>();
   private remember(parent: string, name: string, id: string) {
-    let children = this.children.get(parent);
-    if (!children) this.children.set(parent, (children = new Map()));
+    let children = this.index.children.get(parent);
+    if (!children) this.index.children.set(parent, (children = new Map()));
     // Multiple Drive folders can share a name. Choose consistently across scans.
     const prior = children.get(name);
     if (!prior || id < prior) children.set(name, id);
@@ -74,7 +82,7 @@ export class Drive {
     let parent = root;
     for (const name of parts) {
       this.signal.throwIfAborted();
-      const existing = this.children.get(parent)?.get(name);
+      const existing = this.index.children.get(parent)?.get(name);
       if (existing) {
         parent = existing;
         continue;
@@ -92,7 +100,8 @@ export class Drive {
 
   constructor(
     private access: () => Promise<string>,
-    private signal: AbortSignal
+    private signal: AbortSignal,
+    private index = new DriveIndex()
   ) {}
   private async request(url: string, init: RequestInit = {}) {
     this.signal.throwIfAborted();
@@ -156,7 +165,8 @@ export class Drive {
     };
   }
   async list(folder: Awaited<ReturnType<Drive['folder']>>, onScan?: (folders: number, files: number) => void) {
-    this.children.clear();
+    this.index.listing = undefined;
+    this.index.children.clear();
     const files: (DriveItem & { folders?: string[] })[] = [];
     const pending = new Map<string, string[]>([[folder.id, []]]);
     let scanned = 0;
@@ -197,6 +207,8 @@ export class Drive {
         pageToken = page.nextPageToken || '';
       } while (pageToken);
     }
+    this.signal.throwIfAborted();
+    this.index.listing = { root: folder.id, at: Date.now(), files };
     return files;
   }
   async download(id: string) {
@@ -215,6 +227,8 @@ export class Drive {
     hash: string,
     progress?: (bytes: number, stage?: string) => void
   ) {
+    // A timeout or cancellation can race the final rename. Reconcile on the next scan.
+    this.index.listing = undefined;
     progress?.(0, 'start upload');
     const start = await this.request(
       'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,sha256Checksum,size',

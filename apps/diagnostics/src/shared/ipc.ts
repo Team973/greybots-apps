@@ -229,7 +229,7 @@ export interface DiagnosticsApi {
   // The transfer log's lines after `after` (0 for all kept), for the Debug page.
   getIoLog(after: number): Promise<IoLogPage>;
   // Shows the transfer log's file in the file manager.
-  exportLibraryLog(): Promise<boolean>;
+  exportTransferLog(): Promise<boolean>;
   showIoLog(): Promise<void>;
   getSignalLogs(): Promise<SignalLogFile[]>;
   // Moves a log's files to the Recycle Bin and forgets its notes and
@@ -343,7 +343,7 @@ export const ipcChannels: (keyof DiagnosticsApi)[] = [
   'showEventZip',
   'getIoLog',
   'showIoLog',
-  'exportLibraryLog',
+  'exportTransferLog',
   'getSignalLogs',
   'deleteLog',
   'openSignalLog',

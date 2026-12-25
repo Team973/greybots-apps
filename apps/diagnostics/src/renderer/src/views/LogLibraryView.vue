@@ -167,7 +167,7 @@ onMounted(async () => {
   await read();
   if (!mounted) return;
   timer = setInterval(() => read().catch((e) => (error.value = String(e))), 1000);
-  if (!busy.value) await act({ kind: 'refresh' });
+  if (!busy.value) await act({ kind: 'open' });
 });
 onUnmounted(() => {
   mounted = false;
@@ -456,8 +456,12 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
                 : p.status === 'completed' && p.failed
                   ? 'Finished with errors'
                   : p.status === 'completed' && !p.total
-                    ? 'Nothing to transfer'
-                    : p.status
+                    ? p.automatic
+                      ? 'Up to date'
+                      : 'Nothing to transfer'
+                    : p.status === 'cancelled'
+                      ? 'Previous transfer stopped'
+                      : p.status
             }}
           </strong>
           <span v-if="p.status !== 'running'"> · {{ new Date(p.updated).toLocaleTimeString() }}</span>

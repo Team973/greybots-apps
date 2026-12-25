@@ -34,7 +34,7 @@ export const transferIcons: Record<TransferIndicator, string> = {
   running: '⏳',
   complete: '✅',
   attention: '⚠️',
-  cancelled: '⏸️'
+  cancelled: '⏹️'
 };
 export function batchIndicator(p: TransferProgress): TransferIndicator {
   if (p.status === 'running') return 'running';
@@ -82,7 +82,7 @@ export interface LibraryState {
   checked: Partial<Record<Source, string>>;
 }
 export type LibraryAction =
-  | { kind: 'signIn' | 'signOut' | 'usbFolder' | 'refresh' | 'cancel' }
+  | { kind: 'signIn' | 'signOut' | 'usbFolder' | 'open' | 'refresh' | 'cancel' }
   | { kind: 'folder'; value: string }
   | { kind: 'option'; key: keyof StoreOptions; value: boolean }
   | { kind: 'transfer'; store: Destination; direction: 'pull' | 'push'; keys: string[] };

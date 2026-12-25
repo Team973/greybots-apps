@@ -1,5 +1,5 @@
 import type { TransferProgress } from '@shared/log-library';
-import type { IoLogInput } from '@shared/io-log';
+import { exportLogLine, type IoLogInput } from '@shared/io-log';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
@@ -7,7 +7,7 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { authorize, desktopClient } from '@main/log-library/oauth';
-import { Drive, folderId, archiveFolders } from '@main/log-library/drive';
+import { Drive, DriveIndex, folderId, archiveFolders } from '@main/log-library/drive';
 import { runBatch, DriveError } from '@main/log-library/batch';
 import { LogFileError, addFile, checkName, publicEntry, receiveFile, targetPath } from '@main/log-library/files';
 import { publishFile } from '@main/staged-file';
@@ -113,9 +113,12 @@ test('Drive publishes only verified bytes, handles partial acknowledgements and 
     assert.equal(String(init.body), 'def');
     return Response.json({ size: '6', id: 'new', sha256Checksum: digest });
   });
+  const index = new DriveIndex();
+  index.listing = { root: 'team', at: Date.now(), files: [] };
   const upload = () =>
-    new Drive(async () => 'token', signal).upload('team', path, name, 'frc973', 6, hash('abcdef'));
+    new Drive(async () => 'token', signal, index).upload('team', path, name, 'frc973', 6, hash('abcdef'));
   await upload();
+  assert.equal(index.recent('team'), undefined);
   assert.equal(patched, 1);
   digest = hash('WRONG!');
   await assert.rejects(upload(), /verification/);
@@ -193,7 +196,8 @@ test('Drive preserves archive paths across scans and reuses created folders for 
     const parent = url.searchParams.get('q')!.split("'")[1];
     return Response.json({ files: nodes.filter((n) => n.parents[0] === parent) });
   });
-  const drive = new Drive(async () => 'test', signal);
+  const index = new DriveIndex();
+  const drive = new Drive(async () => 'test', signal, index);
   const root = { id: 'team', name: 'Team archive', writable: true, driveId: undefined };
   await drive.list(root);
   const path = ['logs', 'frc254', '2026-12-22', 'ctre-hoot'];
@@ -214,6 +218,12 @@ test('Drive preserves archive paths across scans and reuses created folders for 
   });
   nodes.push({ id: 'legacy', name, parents: ['team'], mimeType: 'application/octet-stream', size: '42' });
   const files = await drive.list(root);
+  assert.equal(index.recent('team'), files);
+  assert.equal(index.recent('anotherRoot'), undefined);
+  const next = new Drive(async () => 'test', new AbortController().signal, index);
+  assert.equal(await next.ensureFolders(root.id, path), parent);
+  index.listing!.at -= 31000;
+  assert.equal(index.recent('team'), undefined);
   assert.deepEqual(files.find((f) => f.id === 'hoot')?.folders, path);
   assert.equal(files.find((f) => f.id === 'legacy')?.folders, undefined);
   assert.equal(await drive.ensureFolders(root.id, path), parent);
@@ -493,4 +503,41 @@ test('live worker changes fill free slots, drain excess workers and wait for lat
   assert.equal(watching, false);
   assert.equal(progress.completed, 8);
   assert.equal(new Set(claimed).size, 8);
+});
+
+test('redacted transfer export keeps typed operations and drops local paths and private errors', () => {
+  const base = {
+    seq: 1,
+    at: '2026-12-25T22:31:00Z',
+    outcome: 'fail' as const,
+    bytes: 4096,
+    ms: 23,
+    path: '/Users/private/secret.wpilog'
+  };
+  const usb = exportLogLine({ ...base, area: 'usb-export', op: 'copy', message: 'error at /Volumes/private' });
+  assert.match(usb, /usb-export\tcopy\tFAIL\t\t4096 B\t23 ms/);
+  assert.doesNotMatch(usb, /private|secret/);
+  const drive = exportLogLine({ ...base, area: 'library', op: 'drive scan', message: 'HTTP 429' });
+  assert.match(drive, /library\tdrive scan/);
+  assert.match(drive, /HTTP 429/);
+  assert.doesNotMatch(drive, /private|secret/);
+});
+
+test('an empty automatic batch reports up to date after a previous stop', async () => {
+  let result!: TransferProgress;
+  const records = workerFiles();
+  for (const file of records.values()) file.drive = 'already';
+  await runBatch(
+    records,
+    'drive',
+    'push',
+    undefined,
+    signal,
+    (p) => (result = p),
+    () => {},
+    async () => assert.fail('unexpected upload')
+  );
+  assert.equal(result.total, 0);
+  assert.equal(result.skipped, records.size);
+  assert.equal(batchIndicator(result), 'complete');
 });

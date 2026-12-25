@@ -31,7 +31,7 @@ import {
 } from './files';
 import { ioLog } from '../io-log';
 import { failureCode, runBatch } from './batch';
-import type { Drive } from './drive';
+import { DriveIndex, type Drive } from './drive';
 import { connection, drive, isGoogleSaved, restoreGoogle, saveGoogle, signIn } from './google';
 
 const state: LibraryState = {
@@ -53,7 +53,9 @@ let controller: AbortController | undefined;
 // A stop can arrive over IPC while the main operation awaits Drive. Keep
 // the operation lock until its preference write has finished as well.
 let savingStop: Promise<void> | undefined;
-let needsRefresh = false;
+let driveIndex = new DriveIndex();
+let lastDriveSync = 0;
+let needsLocalRefresh = false;
 let rootConfig = '';
 let records = new Map<string, RecordFile>();
 // USB writes are authorized for one chosen folder for this app session only.
@@ -78,6 +80,8 @@ export async function libraryState() {
     rootConfig = directory;
     state.transfers = [];
     state.options.usbPush = false;
+    driveIndex = new DriveIndex();
+    lastDriveSync = 0;
     records.clear();
     state.files = [];
     state.checked = {};
@@ -129,21 +133,21 @@ async function selectUSB() {
   state.options.usbPush = false;
 }
 
-async function inventory(signal: AbortSignal, remote: boolean, client: Drive) {
+async function inventory(signal: AbortSignal, remote: boolean, client: Drive, reason: string) {
   const settings = await loadSettings();
   const files = new Map<string, RecordFile>();
-  state.checked = {};
-  state.files = [];
+  // Build the replacement off-screen so the table and filters don't
+  // disappear and reappear once per store.
+  const checked: LibraryState['checked'] = {};
   const fallback = 'frc' + settings.teamNumber;
   const scan = async (source: Source, read: () => Promise<void>) => {
     signal.throwIfAborted();
     if (source === 'drive') state.driveActivity = 'scan';
     state.busy = 'Checking ' + source + ' logs…';
     delete state.errors[source];
-    delete state.checked[source];
     try {
       await read();
-      state.checked[source] = new Date().toISOString();
+      checked[source] = new Date().toISOString();
     } catch (e) {
       signal.throwIfAborted();
       state.errors[source] = (e as Error).message;
@@ -151,7 +155,7 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive) {
         ioLog({ area: 'library', op: source + ' scan', outcome: 'fail', message: failureCode(e) });
     }
     state.driveActivity = undefined;
-    state.files = Array.from(files.values(), publicEntry);
+    if (!state.files.length && source === 'local') state.files = Array.from(files.values(), publicEntry);
   };
   await scan('local', async () => {
     const seen = new Set<string>();
@@ -235,10 +239,21 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive) {
     await scan('drive', async () => {
       const folder = connection()?.folder;
       if (!folder) throw Error('Configure a Drive folder.');
-      const listing = await client.list(folder, (folders, count) => {
-        state.busy = 'Checking Drive · folder ' + folders + ' · ' + count + ' logs found';
+      const cached = reason === 'refresh' ? undefined : driveIndex.recent(folder.id);
+      const started = Date.now();
+      if (!cached) ioLog({ area: 'library', op: 'drive scan started', outcome: 'ok', message: reason });
+      const listing =
+        cached ??
+        (await client.list(folder, (folders, count) => {
+          state.busy = 'Checking Drive · folder ' + folders + ' · ' + count + ' logs found';
+        }));
+      ioLog({
+        area: 'library',
+        op: cached ? 'drive inventory reused' : 'drive scan',
+        outcome: 'ok',
+        ms: Date.now() - started,
+        message: reason + ' · ' + listing.length + ' logs found'
       });
-      ioLog({ area: 'library', op: 'drive scan', outcome: 'ok', message: listing.length + ' logs found' });
       for (const f of listing) {
         const robot = f.folders?.[1]?.match(/^frc\d+$/i)?.[0] ?? f.appProperties?.robot;
         const hash = f.sha256Checksum;
@@ -252,7 +267,10 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive) {
         entry.driveFolders = f.folders;
       }
     });
+  signal.throwIfAborted();
   records = files;
+  state.checked = checked;
+  state.files = Array.from(files.values(), publicEntry);
 }
 
 async function transfer(
@@ -272,6 +290,21 @@ async function transfer(
     keys,
     signal,
     (progress) => {
+      // Retain successful batch metrics during idle checks. Supersede a
+      // previous cancellation or error once a scan confirms nothing is left.
+      if (
+        !keys &&
+        !progress.total &&
+        state.transfers.some(
+          (p) =>
+            p.store === store &&
+            p.direction === direction &&
+            p.status === 'completed' &&
+            !p.failed &&
+            !p.unavailable
+        )
+      )
+        return;
       state.driveActivity = store === 'drive' ? direction : undefined;
       state.transfers = [
         progress,
@@ -317,7 +350,7 @@ async function transfer(
         }
       }
       f.copies.push(pull ? 'local' : store);
-      needsRefresh = true;
+      if (pull) needsLocalRefresh = true;
     },
     (await loadSettings()).driveUploadWorkers,
     watchUploadWorkers
@@ -352,6 +385,14 @@ async function setOption(key: keyof StoreOptions, value: boolean) {
 
 type DriveSwitch = 'drive' | 'drivePush' | 'drivePull';
 
+function hideDrive() {
+  delete state.checked.drive;
+  delete state.errors.drive;
+  state.files = state.files
+    .map((f) => ({ ...f, copies: f.copies.filter((c) => c !== 'drive') }))
+    .filter((f) => f.copies.length);
+}
+
 async function stopDrive(key: DriveSwitch) {
   const session = connection();
   if (!session || !controller || !state.driveActivity) return;
@@ -365,13 +406,7 @@ async function stopDrive(key: DriveSwitch) {
   if (!session[field]) return;
   session[field] = false;
   state.options[key] = false;
-  if (key === 'drive') {
-    delete state.checked.drive;
-    delete state.errors.drive;
-    state.files = state.files
-      .map((f) => ({ ...f, copies: f.copies.filter((c) => c !== 'drive') }))
-      .filter((f) => f.copies.length);
-  }
+  if (key === 'drive') hideDrive();
   ioLog({ area: 'library', op: 'disable ' + key, outcome: 'ok' });
   savingStop = saveGoogle(session);
   try {
@@ -391,7 +426,7 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
     return;
   }
   if (controller) {
-    if (action === 'automatic') return;
+    if (action === 'automatic' || action.kind === 'open') return;
     if (
       !savingStop &&
       state.driveActivity &&
@@ -407,10 +442,20 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
   state.busy = 'Checking log library…';
   try {
     await libraryState();
+    // A long transfer can finish just before the next scheduled check.
+    // Don't immediately launch another scan when the library is reopened.
+    const syncedRecently = Date.now() - lastDriveSync < 30000;
+    if (
+      action !== 'automatic' &&
+      action.kind === 'open' &&
+      state.checked.local &&
+      (syncedRecently || Date.now() - Date.parse(state.checked.local) < 30000)
+    )
+      return;
     if (action === 'automatic') {
       const s = await loadSettings();
       if (
-        !(state.options.drive && (state.options.drivePull || state.options.drivePush)) &&
+        !(state.options.drive && !syncedRecently && (state.options.drivePull || state.options.drivePush)) &&
         !(volume && s.usbLibrary && (state.options.usbPush || s.usbAutoImport))
       )
         return;
@@ -438,16 +483,50 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
         });
       }
       if (action.kind === 'usbFolder') await selectUSB();
-      if (action.kind === 'option') await setOption(action.key, action.value);
+      if (action.kind === 'option') {
+        await setOption(action.key, action.value);
+        ioLog({
+          area: 'library',
+          op: 'store option',
+          outcome: 'ok',
+          message: action.key + ' ' + (action.value ? 'on' : 'off')
+        });
+      }
       await libraryState();
     }
-    if (action !== 'automatic' && ['signOut', 'folder', 'usbFolder'].includes(action.kind)) state.transfers = [];
-    const client = drive(signal);
-    needsRefresh = false;
-    await inventory(signal, action !== 'automatic', client);
-    if (action === 'automatic') {
+    if (action !== 'automatic' && ['signOut', 'folder', 'signIn'].includes(action.kind)) {
+      driveIndex = new DriveIndex();
+      lastDriveSync = 0;
+      hideDrive();
+      state.transfers = state.transfers.filter((p) => p.store !== 'drive');
+    }
+    if (action !== 'automatic' && action.kind === 'option' && !action.value) {
+      if (action.key === 'drive') hideDrive();
+      if (['drive', 'drivePush', 'drivePull', 'usbPush'].includes(action.key)) return;
+    }
+    const client = drive(signal, driveIndex);
+    needsLocalRefresh = false;
+    const reason =
+      action === 'automatic'
+        ? 'timer'
+        : action.kind === 'option'
+          ? action.key
+          : ['signIn', 'signOut', 'folder', 'refresh', 'transfer', 'open', 'usbFolder'].includes(action.kind)
+            ? action.kind
+            : 'action';
+    const driveSync =
+      state.options.drive &&
+      (state.options.drivePull || state.options.drivePush) &&
+      (action === 'automatic' ||
+        action.kind === 'refresh' ||
+        action.kind === 'open' ||
+        (action.kind === 'option' && action.value && ['drive', 'drivePush', 'drivePull'].includes(action.key)));
+    await inventory(signal, action !== 'automatic', client, reason);
+    if (driveSync) {
       if (state.options.drivePull) await transfer(client, 'drive', 'pull', signal);
       if (state.options.drivePush) await transfer(client, 'drive', 'push', signal);
+    }
+    if (action === 'automatic') {
       if (volume && (await loadSettings()).usbAutoImport) await transfer(client, 'usb', 'pull', signal);
       if (state.options.usbPush) await transfer(client, 'usb', 'push', signal);
     } else if (action.kind === 'transfer') {
@@ -460,11 +539,18 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
       await transfer(client, action.store, action.direction, signal, action.keys);
     }
     signal.throwIfAborted();
-    if (needsRefresh) {
-      const failures = { ...state.errors };
-      await inventory(signal, action !== 'automatic', client);
-      Object.assign(state.errors, failures);
+    // Copies are already reflected in the visible entries. Only downloaded
+    // logs need new local session IDs to open them in Signals.
+    if (needsLocalRefresh) {
+      state.busy = 'Updating local sessions…';
+      const sessions = new Map<string, string>();
+      for (const session of await signalLogs(await loadSettings())) {
+        for (const path of filesOfLogs([session])) sessions.set(path, session.id);
+      }
+      for (const file of records.values()) if (file.local) file.session = sessions.get(file.local);
+      state.files = Array.from(records.values(), publicEntry);
     }
+    if (driveSync && state.checked.drive && state.checked.local) lastDriveSync = Date.now();
     if (action !== 'automatic' && action.kind === 'transfer') {
       const message = state.errors[action.store] || state.errors.local;
       if (message) throw Error(message);

@@ -80,10 +80,10 @@ const duration = (ms?: number) => (ms === undefined ? '' : ms < 1000 ? `${Math.r
 const showLogFile = () => window.diagnostics.showIoLog();
 
 const exportStatus = ref('');
-async function exportLibraryLog() {
+async function exportTransferLog() {
   exportStatus.value = '';
   try {
-    if (await window.diagnostics.exportLibraryLog()) exportStatus.value = 'Saved recent Log Library activity for this session.';
+    if (await window.diagnostics.exportTransferLog()) exportStatus.value = 'Saved recent transfer activity for this session.';
   } catch {
     exportStatus.value = 'Could not save the log. Try a writable folder.';
   }
@@ -128,10 +128,10 @@ onUnmounted(() => {
       <label class="check" title="Off: the list holds still to read.">
         <input id="debug-live" v-model="live" type="checkbox" /> Live
       </label>
-      <md-outlined-button :disabled="!entries.some(e => e.area === 'library')" @click="exportLibraryLog"
-        title="Recent Log Library activity this session, without filenames or local paths. Ignores display filters.">Export library log</md-outlined-button>
+      <md-outlined-button :disabled="!entries.length" @click="exportTransferLog"
+        title="All transfer types this session, without paths or hostnames. Ignores display filters.">Export redacted log</md-outlined-button>
       <span v-if="exportStatus" role="status">{{ exportStatus }}</span>
-      <md-outlined-button id="debug-file" :title="file" @click="showLogFile">Show log file</md-outlined-button>
+      <md-outlined-button id="debug-file" :title="file" @click="showLogFile">Show raw local log</md-outlined-button>
     </div>
 
     <p v-if="entries.length === 0" class="hint">Nothing yet: lines appear here as logs are downloaded, imported, copied or zipped.</p>

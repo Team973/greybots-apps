@@ -52,7 +52,6 @@ export async function runBatch(
     if (file[target]) skipped++;
     else batch.push(file);
   }
-  if (!keys && !batch.length) return;
   const p: TransferProgress = {
     store,
     direction,

@@ -53,6 +53,13 @@ export function ioLogLine(entry: IoLogEntry): string {
   ].join('\t');
 }
 
+// Non-library operations can put paths, addresses and free-form system
+// errors in messages. Keep the operation, timing and outcome in the export.
+// Library messages are code-only diagnostics maintained by log-library/batch.
+export function exportLogLine(entry: IoLogEntry): string {
+  return ioLogLine({ ...entry, path: undefined, message: entry.area === 'library' ? entry.message : undefined });
+}
+
 export interface IoLogFilter {
   area: IoArea | null;
   // Failed only, or failed and skipped.
