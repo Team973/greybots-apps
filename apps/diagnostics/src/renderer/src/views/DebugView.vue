@@ -16,6 +16,16 @@ const router = useRouter();
 const entries = ref<IoLogEntry[]>([]);
 const latest = ref(0);
 const file = ref('');
+const dismissed = ref(false);
+
+function showHelp(event: Event) {
+  dismissed.value = false;
+  // Either button can wrap onto the left edge of a new filter row.
+  const wrapper = event.currentTarget as HTMLElement;
+  const tip = wrapper.querySelector<HTMLElement>('[role="tooltip"]')!;
+  wrapper.classList.toggle('align-left', wrapper.getBoundingClientRect().right < tip.offsetWidth + 12);
+}
+
 const live = ref(true);
 // Kept here: the main process keeps more, but a page this long is plenty.
 const keepShown = 5000;
@@ -128,10 +138,26 @@ onUnmounted(() => {
       <label class="check" title="Off: the list holds still to read.">
         <input id="debug-live" v-model="live" type="checkbox" /> Live
       </label>
-      <md-outlined-button :disabled="!entries.length" @click="exportTransferLog"
-        title="All transfer types this session, without paths or hostnames. Ignores display filters.">Export redacted log</md-outlined-button>
+      <span class="log-help" :tabindex="entries.length ? undefined : 0" :class="{ dismissed }"
+        aria-describedby="export-help" @mouseenter="showHelp" @focusin="showHelp"
+        @keydown.esc="dismissed = true">
+        <md-outlined-button :disabled="!entries.length" @click="exportTransferLog"
+          aria-describedby="export-help">Export redacted log</md-outlined-button>
+        <span id="export-help" role="tooltip">
+          Saves a copy for sharing with up to 5,000 recent events from this session, regardless of display filters.
+          Removes paths, hostnames and free-form errors. The raw local log can include these and earlier sessions.
+        </span>
+      </span>
       <span v-if="exportStatus" role="status">{{ exportStatus }}</span>
-      <md-outlined-button id="debug-file" :title="file" @click="showLogFile">Show raw local log</md-outlined-button>
+      <span class="log-help" :class="{ dismissed }" @mouseenter="showHelp"
+        @focusin="showHelp" @keydown.esc="dismissed = true">
+        <md-outlined-button id="debug-file" aria-describedby="raw-help" @click="showLogFile">Show raw local log</md-outlined-button>
+        <span id="raw-help" role="tooltip">
+          Reveals the existing file on disk. It can include earlier sessions, private paths, hostnames and errors.
+          For sharing, export a redacted copy of this session instead.
+          <span class="log-path">{{ file }}</span>
+        </span>
+      </span>
     </div>
 
     <p v-if="entries.length === 0" class="hint">Nothing yet: lines appear here as logs are downloaded, imported, copied or zipped.</p>
@@ -178,6 +204,47 @@ onUnmounted(() => {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 10px 16px;
+}
+
+.log-help {
+  display: inline-flex;
+  position: relative;
+}
+
+.log-help [disabled] {
+  pointer-events: none;
+}
+
+.log-help [role="tooltip"] {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  width: min(300px, 75vw);
+  padding: 12px;
+  background: var(--tile-background-color);
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px #0003;
+  font-size: 13px;
+  line-height: 1.45;
+  visibility: hidden;
+}
+
+.log-help.align-left [role="tooltip"] {
+  left: 0;
+  right: auto;
+}
+
+.log-help:not(.dismissed):hover [role="tooltip"],
+.filters:not(:has(.log-help:hover)) .log-help:not(.dismissed):focus-within [role="tooltip"] {
+  visibility: visible;
+}
+
+.log-path {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
 }
 
 .field {

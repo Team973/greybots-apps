@@ -46,6 +46,10 @@ Completed files stay in place. An upload already being finalized may finish or l
 
 The library shows the current file, stage, acknowledged upload bytes and totals. Counts are for unique log contents. Already present files are skipped. A file-specific error such as a checksum mismatch allows the next file to run. A network, quota or authorization failure can stop a batch. After correcting the problem, select the files again and repeat the transfer. Completed files will be skipped.
 
+Hover over either log button in Debug or focus it with Tab to compare the two formats. Press Escape to dismiss the explanation.
+
+Look for **UI request** in the library rows to see source and direction switches, manual transfers, refreshes and stops submitted by the user. OK on a request means the app received it. Check subsequent rows for the result. **UI setting saved** records changes made through settings, including Robot Pull, USB Pull and Drive upload workers. These events appear in both formats. They exclude file selections and folder addresses.
+
 Before quitting, choose **View transfer log → Export redacted log** or **Debug → Export redacted log**. One file covers all transfer types from the most recent 5,000 events this session, independent of display filters. Each row includes a timestamp, transfer type, operation and outcome, plus byte counts and timings where available. The export keeps structured library diagnostics and strips paths and free-form messages from other transfer types. Review the file before sharing it. **Show raw local log** reveals the same event stream on disk across launches, including potentially private paths, hostnames and errors. You usually only need the redacted export.
 
 Run `npm test` from `apps/diagnostics` for mocked OAuth and Drive tests plus filesystem failure cases. These tests require no credentials. Real Google consent, shared drive permissions and physical device removal need separate testing.

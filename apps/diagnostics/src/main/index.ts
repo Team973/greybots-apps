@@ -17,7 +17,8 @@ import { earlierRuns, liveStatus } from './live-service';
 import { getLibraryItem, listLibrary, saveLibraryItem, storeLibraryItem } from './library-store';
 import { clearRobotLogs, offloadedFiles, offloadStatus, resumeTurbo, resumeTurboOnQuit, runOffload, watchForRobot } from './offload-service';
 import { exportLogLine } from '@shared/io-log';
-import { ioLogFile, ioLogSince } from './io-log';
+import { libraryRequest, syncSettingsChanges } from './log-library/controls';
+import { ioLog, ioLogFile, ioLogSince } from './io-log';
 import { deleteNote, saveNote } from './notes-store';
 import { addModel, listModels, readModelFile, removeModel } from './robot-models';
 import { cancelReports, deleteReport, exportReports, generateReport, importReports, listReports, loadReport, pipelineStatus, runPipelines } from './reports';
@@ -213,6 +214,8 @@ const handlers: DiagnosticsApi = {
   },
   async libraryAction(action) {
     if (!action || typeof action !== 'object') throw Error('Invalid library action.');
+    const message = libraryRequest(action);
+    if (message) ioLog({ area: 'library', op: 'UI request', outcome: 'ok', message });
     await libraryAction(action);
   },
   createShare, resolveShare,
@@ -230,7 +233,8 @@ const handlers: DiagnosticsApi = {
   async saveSettings(settings) {
     // Accepting CTRE's licence is its own step (acceptCtreLicense), not
     // something a Save from an older copy of the settings can undo.
-    const next = { ...normalizeSettings(settings), ctreLicenseAccepted: (await loadSettings()).ctreLicenseAccepted };
+    const previous = await loadSettings();
+    const next = { ...normalizeSettings(settings), ctreLicenseAccepted: previous.ctreLicenseAccepted };
     const errors = settingsErrors(next);
     if (libraryBusy() && dataDirectory(next) !== dataDirectory(await loadSettings())) {
       errors.dataDirectory = 'Wait for the library operation to finish before changing directories.';
@@ -238,6 +242,9 @@ const handlers: DiagnosticsApi = {
     if (Object.keys(errors).length > 0) return { settings: await loadSettings(), errors };
 
     await storeSettings(next);
+    for (const message of syncSettingsChanges(previous, next)) {
+      ioLog({ area: 'library', op: 'UI setting saved', outcome: 'ok', message });
+    }
     return { settings: next, errors };
   },
   async importLogs(paths, fallbackTeam) {

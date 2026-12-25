@@ -1,3 +1,4 @@
+import { libraryRequest, syncSettingsChanges } from '@main/log-library/controls';
 import type { TransferProgress } from '@shared/log-library';
 import { exportLogLine, type IoLogInput } from '@shared/io-log';
 import assert from 'node:assert/strict';
@@ -540,4 +541,27 @@ test('an empty automatic batch reports up to date after a previous stop', async 
   assert.equal(result.total, 0);
   assert.equal(result.skipped, records.size);
   assert.equal(batchIndicator(result), 'complete');
+});
+
+test('UI sync diagnostics retain switches and counts without private input or automatic scans', () => {
+  for (const key of ['drive', 'usb', 'robot', 'drivePush', 'drivePull', 'usbPush'] as const) {
+    for (const value of [true, false]) {
+      assert.ok(libraryRequest({ kind: 'option', key, value })?.endsWith(value ? ' on' : ' off'));
+    }
+  }
+  assert.equal(libraryRequest({ kind: 'open' }), undefined);
+  assert.equal(libraryRequest({ kind: 'folder', value: 'secret-url' }), undefined);
+  assert.equal(libraryRequest({ kind: 'option', key: 'secret' as 'usb', value: true }), undefined);
+  assert.equal(libraryRequest({ kind: 'cancel' }), 'Stop transfer');
+  assert.equal(libraryRequest({ kind: 'refresh' }), 'Refresh library');
+  assert.equal(
+    libraryRequest({ kind: 'transfer', store: 'drive', direction: 'pull', keys: ['secret-file'] }),
+    'Drive manual pull (1 selected)'
+  );
+  const before = normalizeSettings({ autoOffload: true, usbAutoImport: false });
+  assert.deepEqual(syncSettingsChanges(before, { ...before, manualAddress: 'secret-host' }), []);
+  assert.deepEqual(
+    syncSettingsChanges(before, { ...before, autoOffload: false, usbAutoImport: true, driveUploadWorkers: 3 }),
+    ['Robot Pull off', 'USB Pull on', 'Drive upload workers 3']
+  );
 });
