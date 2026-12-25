@@ -1148,10 +1148,12 @@ onUnmounted(() => window.removeEventListener('keydown', onReviewKey));
 // last open, here or before the app was closed.
 async function loadLogs() {
   [logs.value, earlierRuns.value] = await Promise.all([window.diagnostics.getSignalLogs(), window.diagnostics.getEarlierRuns()]);
-  const wanted = selectedLog.value || initial?.logId || plotStore.logId;
+  const requested = typeof route.query.log === 'string' ? route.query.log : '';
+  const wanted = selectedLog.value || initial?.logId || requested || plotStore.logId;
+  if (requested) router.replace({ query: {} });
   const there = isLiveNow(wanted) || logs.value.some((log) => log.id === wanted) ||
     earlierRuns.value.some((run) => run.id === wanted);
-  if (initial && !there) {
+  if ((requested || initial) && !there) {
     openError.value = 'Shared WPILOG is unavailable.';
     return;
   }

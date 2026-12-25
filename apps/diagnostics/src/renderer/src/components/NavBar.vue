@@ -46,6 +46,7 @@ const interrupted = computed(() => !!offload.value && !offload.value.running && 
     <span class="brand">Greybots Diagnostics</span>
     <span class="spacer"></span>
     <RouterLink to="/signals" class="nav-button">Signals</RouterLink>
+    <RouterLink to="/library" class="nav-button">Log Library</RouterLink>
     <RouterLink to="/reports" class="nav-button">Reports</RouterLink>
     <RouterLink to="/autos" class="nav-button">Autos</RouterLink>
     <RouterLink to="/import" class="nav-button">Log Import</RouterLink>

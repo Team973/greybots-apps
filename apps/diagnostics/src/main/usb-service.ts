@@ -149,7 +149,7 @@ async function poll() {
   for (const root of [...lookedIn]) if (!roots.has(root)) lookedIn.delete(root);
 
   const settings = await loadSettings();
-  if (!settings.usbAutoImport) return;
+  if (!settings.usbLibrary || !settings.usbAutoImport) return;
   for (const drive of drives) {
     if (lookedIn.has(drive.root)) continue;
     const done = await importFromDrive(drive).catch((error) => {

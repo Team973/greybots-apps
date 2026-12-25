@@ -1,0 +1,527 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { useRouter } from 'vue-router';
+import { useSettingsStore } from '@/stores/settings-store';
+import { formatBytes } from '@/format';
+import {
+  groupInfo,
+  type LibraryAction,
+  type LibraryState,
+  type LogEntry,
+  type Source,
+  type Destination,
+  type StoreOptions
+} from '@shared/log-library';
+
+const router = useRouter();
+const store = useSettingsStore();
+const api = window.diagnostics;
+const state = shallowRef<LibraryState>();
+const working = ref(false);
+const error = ref('');
+const active = ref<Source>();
+const folder = ref('');
+const editing = ref(false);
+const stores = [
+  { id: 'local', name: 'Local', icon: 'M3 4h18v12H3z M1 20h22 M9 16v4m6-4v4' },
+  { id: 'drive', name: 'Google Drive', icon: 'M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13.5 1A4.5 4.5 0 0 1 18 19Z' },
+  { id: 'robot', name: 'Robot', icon: 'M4 8h16v12H4z M12 4v4 M8 13v2m8-2v2 M1 12v4m22-4v4 M11 4h2' },
+  { id: 'usb', name: 'USB', icon: 'M6 9h12v10l-3 3H9l-3-3Z M8 9V2h8v7 M11 5v1m2-1v1' }
+] as const;
+const destinations: Destination[] = ['drive', 'usb'];
+const enabled = (id: Source) => id === 'local' || !!state.value?.options[id];
+const sources = computed(() => stores.filter((s) => enabled(s.id)));
+const busy = computed(() => working.value || !!state.value?.busy);
+const search = ref(''),
+  year = ref(''),
+  event = ref(''),
+  robot = ref(''),
+  location = ref<Source | ''>('');
+const mode = ref<'Matches' | 'Files'>('Matches');
+const selected = ref(new Set<string>());
+const folded = ref(new Set<string>());
+const expanded = ref(new Set<string>());
+function toggle(set: Set<string>, key: string) {
+  if (set.has(key)) set.delete(key);
+  else set.add(key);
+}
+const sum = (files: LogEntry[]) => formatBytes(files.reduce((n, f) => n + f.bytes, 0));
+const countFiles = (n: number) => n + (n === 1 ? ' file' : ' files');
+function summary(id: Source) {
+  const files = state.value!.files.filter((f) => f.copies.includes(id));
+  return !enabled(id)
+    ? 'Off · Hidden from library'
+    : !state.value?.checked[id]
+      ? 'Not connected'
+      : countFiles(files.length) + ' · ' + sum(files);
+}
+const files = computed(() => {
+  const all = state.value?.files ?? [];
+  const sessions = new Map(
+    all.filter((f) => f.session && f.name.toLowerCase().endsWith('.wpilog')).map((f) => [f.session, groupInfo(f)])
+  );
+  return all
+    .map((file) => ({ file, ...(sessions.get(file.session) || groupInfo(file)) }))
+    .sort((a, b) => b.date.localeCompare(a.date) || a.label.localeCompare(b.label, undefined, { numeric: true }));
+});
+const values = (key: 'year' | 'event' | 'robot') =>
+  [...new Set(files.value.map((r) => (key === 'robot' ? r.file.robot : r[key])))].filter(Boolean);
+const visible = computed(() =>
+  files.value.filter(
+    (r) =>
+      (!year.value || year.value === r.year) &&
+      (!event.value || r.event === event.value) &&
+      (!robot.value || r.file.robot === robot.value) &&
+      (!location.value || r.file.copies.includes(location.value)) &&
+      (r.file.name + ' ' + r.label + ' ' + r.event + ' ' + r.file.robot)
+        .toLowerCase()
+        .includes(search.value.trim().toLowerCase())
+  )
+);
+const groups = computed(() => {
+  const result = new Map<string, Map<string, { label: string; robot: string; date: string; files: LogEntry[] }>>();
+  for (const item of visible.value) {
+    const title = item.year + ' · ' + item.event;
+    if (!result.has(title)) result.set(title, new Map());
+    const matches = result.get(title)!;
+    if (!matches.has(item.key))
+      matches.set(item.key, { label: item.label, robot: item.file.robot, date: item.date, files: [] });
+    matches.get(item.key)!.files.push(item.file);
+  }
+  return result;
+});
+const picked = computed(() => visible.value.map((r) => r.file).filter((f) => selected.value.has(f.key)));
+function select(files: LogEntry[]) {
+  const check = !files.every((f) => selected.value.has(f.key));
+  for (const f of files)
+    if (check) selected.value.add(f.key);
+    else selected.value.delete(f.key);
+}
+function presence(files: LogEntry[], id: Source) {
+  if (!state.value?.checked[id]) return '?';
+  const n = files.filter((f) => f.copies.includes(id)).length;
+  return files.length === 1
+    ? n
+      ? id === 'robot'
+        ? '≈'
+        : '✓'
+      : '—'
+    : (n === files.length ? '✓ ' : '') + n + ' / ' + files.length;
+}
+function open(files: LogEntry[]) {
+  const log = files.find((f) => f.session && /\.wpilog$/i.test(f.name)) || files.find((f) => f.session);
+  if (log) router.push({ name: 'signals', query: { log: log.session } });
+}
+function reset() {
+  search.value = year.value = event.value = robot.value = '';
+  location.value = '';
+  folded.value.clear();
+}
+let mounted = true;
+let timer: ReturnType<typeof setInterval>;
+async function read() {
+  state.value = await api.libraryState();
+  if (location.value && !enabled(location.value)) location.value = '';
+}
+async function act(action: LibraryAction) {
+  working.value = true;
+  error.value = '';
+  try {
+    await api.libraryAction(action);
+    if (action.kind === 'folder') editing.value = false;
+    if (action.kind === 'option') await store.load();
+    if (action.kind === 'transfer') selected.value.clear();
+  } catch (e) {
+    error.value = String(e).replace(/^.*?Error: (?:Error: )?/, '');
+  } finally {
+    working.value = false;
+    await read();
+  }
+}
+onMounted(async () => {
+  await store.load();
+  await read();
+  if (!mounted) return;
+  timer = setInterval(() => read().catch((e) => (error.value = String(e))), 2200);
+  if (!busy.value) await act({ kind: 'refresh' });
+});
+onUnmounted(() => {
+  mounted = false;
+  clearInterval(timer);
+});
+function option(key: keyof StoreOptions, value: boolean) {
+  if (value && ['drivePull', 'drivePush', 'usbPush'].includes(key)) {
+    const target =
+      key === 'drivePull'
+        ? 'Download all missing Drive logs to this computer'
+        : key === 'drivePush'
+          ? 'Back up all local logs to the selected Google Drive folder'
+          : 'Back up all local logs to the selected USB folder';
+    if (!confirm(target + ' automatically, including future logs?')) return;
+  }
+  return act({ kind: 'option', key, value });
+}
+async function changeDirectory() {
+  const path = await api.chooseDataDirectory();
+  if (
+    path &&
+    confirm('Use ' + path + ' as the Diagnostics data directory? Existing data stays in the previous folder.')
+  ) {
+    const errors = await store.save({ ...store.settings, dataDirectory: path });
+    if (errors.dataDirectory) {
+      error.value = errors.dataDirectory;
+      return;
+    }
+    await act({ kind: 'refresh' });
+  }
+}
+function transfer(id: Destination, direction: 'pull' | 'push') {
+  const keys = picked.value
+    .filter((f) =>
+      direction === 'pull'
+        ? f.copies.includes(id) && !f.copies.includes('local')
+        : f.copies.includes('local') && !f.copies.includes(id)
+    )
+    .map((f) => f.key);
+  if (!keys.length) {
+    error.value = 'No selected files need this transfer.';
+    return;
+  }
+  return act({ kind: 'transfer', store: id, direction, keys });
+}
+</script>
+<template>
+  <div id="grey-library" v-if="state" :style="{ '--store-count': sources.length }">
+    <div id="gl-stores">
+      <section v-for="s in stores" :key="s.id" class="gl-store" :class="{ 'gl-current': active === s.id }">
+        <button
+          class="gl-config"
+          :aria-expanded="active === s.id"
+          @click="active = active === s.id ? undefined : s.id"
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            stroke-width="1.7"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path :d="s.icon" />
+          </svg>
+          <span class="gl-store-text"
+            ><strong>{{ s.name }}</strong
+            ><small>{{ summary(s.id) }}</small></span
+          ><i class="gl-caret"></i>
+        </button>
+        <label v-if="s.id !== 'local'" class="gl-switch"
+          ><input
+            type="checkbox"
+            role="switch"
+            :aria-label="'Enable ' + s.name"
+            :disabled="busy"
+            :checked="enabled(s.id)"
+            @click.prevent="
+              s.id === 'drive' && !state.account ? (active = 'drive') : option(s.id, !enabled(s.id))
+            "
+        /></label>
+        <div class="gl-directions">
+          <span v-if="s.id === 'local'">Always on · This computer</span>
+          <template v-else>
+            <label v-if="s.id === 'drive'"
+              ><input
+                type="checkbox"
+                :disabled="busy || !enabled(s.id) || !state.folder"
+                :checked="state.options.drivePull"
+                @click.prevent="option('drivePull', !state.options.drivePull)"
+              />↓ Pull</label
+            >
+            <label v-else-if="s.id === 'robot'"
+              ><input
+                type="checkbox"
+                :disabled="busy || !enabled(s.id)"
+                :checked="store.settings.autoOffload"
+                @change="store.save({ ...store.settings, autoOffload: !store.settings.autoOffload })"
+              />↓ Pull</label
+            >
+            <label v-else
+              ><input
+                type="checkbox"
+                :disabled="busy || !enabled(s.id)"
+                :checked="store.settings.usbAutoImport"
+                @change="store.save({ ...store.settings, usbAutoImport: !store.settings.usbAutoImport })"
+              />↓ Pull</label
+            >
+            <label v-if="s.id === 'drive'"
+              ><input
+                type="checkbox"
+                :disabled="busy || !enabled(s.id) || !state.writable"
+                :checked="state.options.drivePush"
+                @click.prevent="option('drivePush', !state.options.drivePush)"
+              />↑ Push</label
+            >
+            <label v-if="s.id === 'usb'"
+              ><input
+                type="checkbox"
+                :disabled="busy || !enabled(s.id) || !state.usbFolder"
+                :checked="state.options.usbPush"
+                @click.prevent="option('usbPush', !state.options.usbPush)"
+              />↑ Push</label
+            >
+          </template>
+        </div>
+      </section>
+      <section v-if="active" id="gl-panel">
+        <div class="gl-data">
+          <template v-if="active === 'local'"
+            ><div>
+              <strong>This computer</strong>
+              <p>{{ state.directory }}</p>
+            </div>
+            <div>Pull saves logs here. Push copies local logs to the chosen destination.</div>
+            <button :disabled="busy" @click="changeDirectory">Configure local storage directory</button></template
+          >
+          <template v-if="active === 'drive'">
+            <div>
+              <strong>{{ state.account || 'Google Drive' }}</strong>
+              <p>{{ state.folder || 'No destination selected' }}</p>
+              <small v-if="!state.persistent">Session only · Secure storage unavailable</small>
+            </div>
+            <div v-if="state.account">
+              Pull downloads missing logs from this folder and its subfolders. Push backs up local logs to this
+              folder. <strong v-if="state.folder && !state.writable">Read only</strong>
+            </div>
+            <div v-else>
+              Select a Desktop OAuth client JSON, then sign in in your browser. Google grants read access across
+              Drive and write access to app files. Only the chosen folder is scanned.
+            </div>
+            <div class="gl-actions">
+              <button v-if="!state.account" :disabled="busy" @click="act({ kind: 'signIn' })">
+                Sign in with Google
+              </button>
+              <template v-else
+                ><button :disabled="busy" @click="editing = !editing">Configure Google Drive destination</button
+                ><button
+                  :disabled="busy"
+                  @click="
+                    act({ kind: 'signOut' });
+                    editing = false;
+                    folder = '';
+                  "
+                >
+                  Sign out
+                </button></template
+              >
+            </div>
+          </template>
+          <template v-if="active === 'robot'"
+            ><div>
+              <strong>Robot · Pull only</strong>
+              <p>{{ state.robotHost || 'Disconnected' }}</p>
+            </div>
+            <div>
+              Pull runs the existing robot download on connection. Configure addresses and the download window in
+              Log Import.
+            </div>
+            <button @click="router.push('/import')">Configure robot source</button></template
+          >
+          <template v-if="active === 'usb'"
+            ><div>
+              <strong>USB</strong>
+              <p>{{ state.usbFolder || 'Detected USB drives' }}</p>
+            </div>
+            <div>
+              Pull imports logs on connection. Choose a USB root for this session to sync its logs and
+              GreybotsDiagnostics-logs folders. Push writes to GreybotsDiagnostics-logs.
+            </div>
+            <button :disabled="busy" @click="act({ kind: 'usbFolder' })">Configure USB folder</button></template
+          >
+          <button data-close aria-label="Close settings" @click="active = undefined">×</button>
+        </div>
+        <form
+          v-if="active === 'drive' && editing && state.account"
+          @submit.prevent="act({ kind: 'folder', value: folder })"
+        >
+          <label
+            >Drive folder link or ID
+            <input v-model.trim="folder" required placeholder="https://drive.google.com/drive/folders/…" /></label
+          ><button :disabled="busy">Check and use folder</button
+          ><small>Changing folders turns off automatic transfers.</small>
+        </form>
+        <p v-if="state.errors[active]" class="warning">{{ state.errors[active] }}</p>
+      </section>
+    </div>
+    <div class="gl-shell">
+      <div class="gl-title">
+        <div>
+          <h2>Log Library</h2>
+          <small>{{ countFiles(visible.length) }} · {{ sum(visible.map((r) => r.file)) }}</small>
+        </div>
+        <button v-if="busy" @click="api.libraryAction({ kind: 'cancel' })">Cancel</button
+        ><button v-else @click="act({ kind: 'refresh' })">↻ Refresh</button>
+        <div class="gl-tabs">
+          <button
+            v-for="tab in ['Matches', 'Files'] as const"
+            :key="tab"
+            :aria-pressed="mode === tab"
+            @click="mode = tab"
+          >
+            {{ tab }}
+          </button>
+        </div>
+      </div>
+      <p v-if="state.busy" class="warning" role="status">{{ state.busy }}</p>
+      <p v-if="error || state.errors.local" class="warning" role="alert">{{ error || state.errors.local }}</p>
+      <template v-for="id in destinations" :key="id">
+        <p
+          v-if="
+            !error &&
+            active !== id &&
+            enabled(id) &&
+            state.errors[id] &&
+            (state.checked[id] || (id === 'drive' && state.folder))
+          "
+          role="alert"
+          class="warning"
+        >
+          {{ id === 'drive' ? 'Google Drive' : 'USB' }} · {{ state.errors[id] }}
+        </p>
+      </template>
+      <div class="gl-tools">
+        <input type="search" aria-label="Search logs" placeholder="Search match or filename" v-model="search" />
+        <select v-model="year" aria-label="Season">
+          <option value="">All seasons</option>
+          <option v-for="v in values('year')" :key="v">{{ v }}</option>
+        </select>
+        <select v-model="event" aria-label="Event">
+          <option value="">All events</option>
+          <option v-for="v in values('event')" :key="v">{{ v }}</option>
+        </select>
+        <select v-model="robot" aria-label="Robot">
+          <option value="">All robots</option>
+          <option v-for="v in values('robot')" :key="v">{{ v }}</option>
+        </select>
+        <select v-model="location" aria-label="Location">
+          <option value="">All locations</option>
+          <option v-for="s in sources" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select>
+      </div>
+      <div id="gl-legend">
+        <span>✓ Present</span><span>— Absent</span><span>≈ Robot listing by name and size</span
+        ><span>? Unavailable</span> <button @click="reset">Clear filters</button>
+      </div>
+      <div class="gl-foot" v-if="picked.length">
+        {{ picked.length }} selected · {{ sum(picked) }}
+        <template v-for="id in destinations" :key="id"
+          ><template v-if="enabled(id) && state.checked[id]">
+            <button :disabled="busy" @click="transfer(id, 'pull')">
+              Pull from {{ id === 'usb' ? 'USB' : 'Drive' }}
+            </button>
+            <button
+              :disabled="busy"
+              v-if="id === 'usb' ? state.usbFolder : state.writable"
+              @click="transfer(id, 'push')"
+            >
+              Push to {{ id === 'usb' ? 'USB' : 'Drive' }}
+            </button></template
+          ></template
+        >
+        <button @click="selected.clear()">Clear selection</button>
+      </div>
+      <div v-if="!visible.length" class="warning">
+        {{ busy ? 'Reading inventory…' : 'No logs match. Check your stores and filters or import logs.' }}
+      </div>
+      <template v-for="[title, matches] in groups" :key="title">
+        <button class="gl-event" :aria-expanded="!folded.has(title)" @click="toggle(folded, title)">
+          <i class="gl-caret"></i>{{ title }}<small>{{ matches.size }} sessions</small>
+        </button>
+        <template v-if="!folded.has(title)">
+          <div class="gl-head">
+            <span>Match / file</span><span>Size</span><span v-for="s in sources" :key="s.id">{{ s.name }}</span>
+          </div>
+          <template v-for="[key, m] in matches" :key="key">
+            <div class="gl-row" v-if="mode === 'Matches'">
+              <div class="gl-name">
+                <input
+                  type="checkbox"
+                  :aria-label="'Select ' + m.label"
+                  :checked="m.files.every((f) => selected.has(f.key))"
+                  :indeterminate="
+                    m.files.some((f) => selected.has(f.key)) && !m.files.every((f) => selected.has(f.key))
+                  "
+                  @change="select(m.files)"
+                />
+                <button class="gl-match" :aria-expanded="expanded.has(key)" @click="toggle(expanded, key)">
+                  <i class="gl-caret"></i>
+                  <div>
+                    {{ m.label }}<small>{{ m.date }} · {{ m.robot }} · {{ countFiles(m.files.length) }}</small>
+                  </div>
+                </button>
+              </div>
+              <span class="gl-size">{{ sum(m.files) }}</span>
+              <div class="gl-copies">
+                <div v-for="s in sources" :key="s.id" class="gl-copy">
+                  <small>{{ s.name }}</small
+                  ><strong
+                    :class="{ verified: state.checked[s.id] && m.files.every((f) => f.copies.includes(s.id)) }"
+                    >{{ presence(m.files, s.id) }}</strong
+                  >
+                </div>
+              </div>
+              <button v-if="m.files.some((f) => f.session)" class="gl-open" @click="open(m.files)">
+                Open in Signals
+              </button>
+            </div>
+            <template v-if="mode === 'Files' || expanded.has(key)">
+              <div v-for="f in m.files" :key="f.key" class="gl-file">
+                <div class="gl-name">
+                  <input
+                    type="checkbox"
+                    :aria-label="'Select ' + f.name"
+                    :checked="selected.has(f.key)"
+                    @change="toggle(selected, f.key)"
+                  />
+                  <b
+                    :style="{
+                      '--ink': f.name.toLowerCase().endsWith('.wpilog') ? 'var(--link-color)' : 'var(--mut)'
+                    }"
+                    >{{ f.name.split('.').pop()?.toUpperCase() }}</b
+                  ><code>{{ f.name }}</code>
+                </div>
+                <span class="gl-size">{{ formatBytes(f.bytes) }}</span>
+                <div class="gl-copies">
+                  <div v-for="s in sources" :key="s.id" class="gl-copy">
+                    <small>{{ s.name }}</small
+                    ><strong :class="{ verified: state.checked[s.id] && f.copies.includes(s.id) }">{{
+                      presence([f], s.id)
+                    }}</strong>
+                  </div>
+                </div>
+                <button v-if="f.session" class="gl-open" @click="open([f])">Open in Signals</button>
+                <button
+                  v-else-if="f.copies.includes('drive') || f.copies.includes('usb')"
+                  class="gl-open"
+                  :disabled="busy"
+                  @click="
+                    act({
+                      kind: 'transfer',
+                      keys: [f.key],
+                      direction: 'pull',
+                      store: f.copies.includes('drive') ? 'drive' : 'usb'
+                    })
+                  "
+                >
+                  Download
+                </button>
+              </div></template
+            >
+          </template>
+        </template>
+      </template>
+    </div>
+  </div>
+</template>
+<style scoped src="./log-library.css"></style>

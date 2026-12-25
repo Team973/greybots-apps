@@ -1,0 +1,33 @@
+# Log Library and Google Drive setup
+
+Open **Log Library** in Greybots Diagnostics. Click a store name to open its settings. Use **Matches** to select a session or **Files** to select individual logs. Select a local log to open it in Signals. Refresh the inventory after connecting a device.
+
+The check mark means a copy was found. A dash means the last scan did not find a copy. A question mark means the location could not be checked. The robot uses an approximate match by name and size to avoid downloading files over the robot network. Local, USB and Drive copies with identical SHA-256 hashes share a row. The first inventory reads each local and USB log, so it can take time on a large archive.
+
+## Stores
+
+- **Local** is always on. Choosing another data directory leaves the old files in place.
+- **Robot** is pull only. Pull uses the same on-connect download and date window as Log Import. The library switch pauses automatic downloads. Manual imports remain available.
+- **USB** Pull controls automatic imports from detected drives. Choose a USB root or backup folder for manual exports and periodic sync. Diagnostics looks under `logs` and `GreybotsDiagnostics-logs` and writes under `GreybotsDiagnostics-logs`. Push requires a new selection each app session.
+- **Google Drive** is optional. Sign-in and destination selection leave both automatic directions off. After choosing a folder, try a manual transfer with one selected file first.
+
+**Pull** copies missing logs to this computer. **Push** copies missing local logs to the chosen destination. The checkboxes control automatic transfers. Selected transfers work independently. Periodic checks start 30 seconds after launch and repeat every two minutes while the app is running. A log pulled from one store becomes eligible for push to other enabled destinations. Enable automatic directions only if you want the *whole* archive copied, including future logs. Deletions do not propagate. A deleted copy may return on the next pull.
+
+## Set up a Google Desktop OAuth client
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), choose a team-controlled project and enable the [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
+2. In **Google Auth Platform**, configure branding, support email and audience. For an external app in testing, add the Google accounts that will try Diagnostics as test users. Each account needs access to the team folder.
+3. In **Data Access**, configure `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/drive.file`. Read access covers the account's Drive, including existing team logs. Diagnostics scans the selected folder and its subfolders. The app uses file access to create and rename its uploads. Review Google's [restricted scope requirements](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) before broader distribution.
+4. In **Clients**, create an OAuth client of type **Desktop app**. Download the JSON and keep it outside the repository. Never paste it into chat or attach it to a PR.
+5. In **Log Library → Google Drive → Sign in with Google**, choose that JSON and finish consent in the browser on the same computer. The [desktop flow](https://developers.google.com/identity/protocols/oauth2/native-app) uses PKCE and a temporary loopback listener. No hosted callback is needed.
+6. Choose **Configure Google Drive destination**, paste a folder URL or ID, then **Check and use folder**. Start with an empty test folder. Push one small log, check its final name in Drive, and pull it into a second test data directory. Verify the bytes before using the team archive. Check shared drive permissions separately.
+
+The main process uses [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) to remember the client, refresh token, account, folder and choices. Without secure storage, including Linux's basic text backend, the connection lasts only until exit. **Sign out** forgets the local connection. To revoke the app's grant, remove access in your Google account. If authorization expires, sign out and repeat sign-in.
+
+## Transfer safety and limits
+
+Library downloads and USB copies stream into a temporary sibling ending in `.partial`, check byte count and SHA-256, sync the file, close it and rename it. Existing import, offload and export paths retain their `.part` convention. They also flush the staged file before rename. Diagnostics attempts to sync the containing directory where supported. Always eject removable drives safely. A controller or filesystem may still lose cached writes on sudden removal.
+
+Drive uploads use [resumable sessions](https://developers.google.com/workspace/drive/api/guides/manage-uploads) with sequential chunks up to 8 MiB. The final name appears only after Drive reports the expected size and SHA-256. Failed verification or rename can leave a `.partial` object that the library ignores. Retry starts a new upload. Restart recovery and parallel transfers are future work. Drive downloads require a SHA-256 checksum. The app uploads logs directly into the selected folder and never deletes previous team files.
+
+Run `npm test` from `apps/diagnostics` for mocked OAuth and Drive tests plus filesystem failure cases. These tests require no credentials. Real Google consent, shared drive permissions and physical device removal need separate testing.

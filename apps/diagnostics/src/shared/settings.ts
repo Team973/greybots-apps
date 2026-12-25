@@ -9,6 +9,8 @@ import { defaultShortcuts, normalizeShortcuts, shortcutErrors, type Shortcuts } 
 export type AddressMode = 'team' | 'manual';
 
 export interface Settings {
+  robotLibrary: boolean;
+  usbLibrary: boolean;
   teamNumber: number;
   addressMode: AddressMode;
   // An IP address or hostname. Only used in manual mode.
@@ -35,6 +37,8 @@ export interface Settings {
 }
 
 export const defaultSettings: Settings = {
+  robotLibrary: true,
+  usbLibrary: true,
   teamNumber: 973,
   addressMode: 'team',
   manualAddress: '',
@@ -84,6 +88,8 @@ export function normalizeSettings(raw: unknown): Settings {
   const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
 
   return {
+    robotLibrary: input.robotLibrary !== false,
+    usbLibrary: input.usbLibrary !== false,
     teamNumber: typeof input.teamNumber === 'number' && Number.isFinite(input.teamNumber)
       ? Math.trunc(input.teamNumber)
       : defaultSettings.teamNumber,

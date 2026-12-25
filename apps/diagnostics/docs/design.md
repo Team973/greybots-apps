@@ -2,6 +2,8 @@
 
 The robot diagnostics app ([tracking issue #104](https://github.com/Team973/greybots-apps/issues/104)). It runs on the pit laptop next to Preflight, talks to the robot directly, and keeps what it pulls off the robot on that computer. This document records the decisions made when it was scaffolded ([#102](https://github.com/Team973/greybots-apps/issues/102)).
 
+See [Log Library and Google Drive setup](log-library.md) for log locations, sync controls, and the desktop OAuth client.
+
 ## Why it isn't part of Preflight
 
 Preflight is a web app, and a browser can't do what diagnostics needs: mDNS discovery, SFTP/FTP log offload from the roboRIO and coprocessors, plain `ws://` NetworkTables connections, and running robot tests. A desktop app has none of those limits.
@@ -57,6 +59,9 @@ Both pages save each change as it's made (`src/renderer/src/settings-draft.ts`):
 | `addressMode` | `team` | `team`: use the team's addresses. `manual`: use `manualAddress`. |
 | `manualAddress` | (empty) | An IP address or hostname, for a bench network or a simulator. |
 | `mdnsEnabled` | on | Whether to also look for the robot by its mDNS name. The operating system resolves the name (Windows 10 and later, macOS, and Linux with Avahi do). Finding coprocessors by mDNS is still to come ([#91](https://github.com/Team973/greybots-apps/issues/91)). |
+| `robotLibrary` | on | Show the robot in Log Library and allow automatic offload. |
+| `usbLibrary` | on | Show USB in Log Library and allow automatic USB imports. |
+| `usbAutoImport` | on | Import logs when a drive appears. |
 | `autoOffload` | on | Whether to offload the robot's logs as soon as it shows up. |
 | `offloadDays` | 7 | Only logs recorded in this many days are pulled; older ones are left where they are. 0 pulls everything. |
 | `ctreLicenseAccepted` | off | Whether CTRE's licence was accepted, so owlet can be downloaded to read Hoot logs. Set only by the Settings page's accept button. |

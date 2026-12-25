@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, shell } 
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { libraryAction, libraryBusy, libraryState, startLibrary } from './log-library/service';
 import { incomingShare } from '@shared/share';
 import { createShare, resolveShare } from './share-service';
 import type { DiagnosticsApi } from '@shared/ipc';
@@ -191,6 +192,11 @@ function receiveShare(args: string[]) {
   mainWindow?.webContents.send('share-request');
 }
 const handlers: DiagnosticsApi = {
+  libraryState,
+  async libraryAction(action) {
+    if (!action || typeof action !== 'object') throw Error('Invalid library action.');
+    await libraryAction(action);
+  },
   createShare, resolveShare,
   async takeShare() {
     const link = pendingShare;
@@ -208,6 +214,9 @@ const handlers: DiagnosticsApi = {
     // something a Save from an older copy of the settings can undo.
     const next = { ...normalizeSettings(settings), ctreLicenseAccepted: (await loadSettings()).ctreLicenseAccepted };
     const errors = settingsErrors(next);
+    if (libraryBusy() && dataDirectory(next) !== dataDirectory(await loadSettings())) {
+      errors.dataDirectory = 'Wait for the library operation to finish before changing directories.';
+    }
     if (Object.keys(errors).length > 0) return { settings: await loadSettings(), errors };
 
     await storeSettings(next);
@@ -499,6 +508,7 @@ if (!app.requestSingleInstanceLock()) {
     upgradeStarters().catch((error) => console.error(error));
     watchOwlet();
     watchUsbDrives();
+    startLibrary();
     startCloudSync().catch((error) => console.error(error));
 
     // macOS: clicking the dock icon with no windows open makes one.

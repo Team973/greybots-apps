@@ -353,14 +353,14 @@ export async function runOffload(automatic: boolean, host?: string | null, turbo
 export function watchForRobot() {
   const look = async () => {
     const settings = await loadSettings();
-    status.autoOffload = settings.autoOffload;
+    status.autoOffload = settings.robotLibrary && settings.autoOffload;
     if (status.running) return;
 
     const host = await findRobot(settings);
     const appeared = host !== null && status.robotHost === null;
     status.robotHost = host;
     lastFound = host ? { host, at: Date.now() } : null;
-    if (appeared && settings.autoOffload) await runOffload(true, host);
+    if (appeared && status.autoOffload) await runOffload(true, host);
   };
 
   const tick = () => look().catch((error) => console.error(error));
