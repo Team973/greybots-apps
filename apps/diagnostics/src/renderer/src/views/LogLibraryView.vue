@@ -8,6 +8,7 @@ import { formatBytes, formatWhen } from '@/format';
 import {
   groupInfo,
   batchIndicator,
+  storeCounts,
   transferIcons,
   type TransferProgress,
   type LibraryAction,
@@ -82,10 +83,46 @@ function summary(id: Source) {
   return !enabled(id)
     ? 'Off · Hidden from library'
     : !state.value?.checked[id]
-      ? id === 'robot' && state.value?.robotHost
-        ? 'Connected · Logs not listed yet'
-        : 'Not connected'
+      ? !state.value?.connected[id]
+        ? 'Not connected'
+        : state.value.errors[id]
+          ? "Couldn't be checked"
+          : 'Checking…'
       : countFiles(files.length) + ' · ' + sum(files);
+}
+// How each store that's been checked compares with this computer.
+const counts = computed(() =>
+  Object.fromEntries(
+    sources.value
+      .filter((s) => s.id !== 'local' && state.value?.checked[s.id])
+      .map((s) => [s.id, storeCounts(state.value!.files, s.id)])
+  )
+);
+const stuck = computed(() => (active.value && counts.value[active.value]?.stuck) || []);
+// A log only on USB or Drive was coming here; one that's here was going.
+const stuckRoute = (f: LogEntry, name: string) =>
+  f.copies.includes('local') ? 'To ' + name : 'From ' + name + ' to this computer';
+const cardNote = (id: Source) => {
+  if (id === 'robot' && robotSync.value?.running) return 'Downloading…';
+  return counts.value[id]?.why.join(' ') ?? '';
+};
+const scannedAt = (iso: string) => {
+  const at = new Date(iso);
+  const today = at.toDateString() === new Date().toDateString();
+  return at.toLocaleString([], today ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' });
+};
+const rescanning = ref(new Set<Source>());
+async function rescan(id: Source) {
+  rescanning.value.add(id);
+  error.value = '';
+  try {
+    await api.libraryAction({ kind: 'refresh', store: id });
+  } catch (e) {
+    error.value = message(e);
+  } finally {
+    await read();
+    rescanning.value.delete(id);
+  }
 }
 const files = computed(() => {
   const all = state.value?.files ?? [];
@@ -443,8 +480,56 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             >
           </template>
         </div>
+        <div v-if="enabled(s.id)" class="gl-status">
+          <div v-if="counts[s.id]" class="gl-counts">
+            <span v-if="counts[s.id].inSync">✓ {{ counts[s.id].inSync }} in sync</span>
+            <span v-if="counts[s.id].pull">↓ {{ counts[s.id].pull }} pending pull</span>
+            <span v-if="counts[s.id].push">↑ {{ counts[s.id].push }} pending push</span>
+            <span v-if="counts[s.id].checking">Checking {{ counts[s.id].checking }}…</span>
+            <template v-else>
+              <span v-if="counts[s.id].onlyHere && s.id !== 'robot'">{{ counts[s.id].onlyHere }} not on {{ s.name }}</span>
+              <span v-if="counts[s.id].onlyThere && !(s.id === 'robot' && robotSync?.running)"
+                >{{ counts[s.id].onlyThere }} not on this computer</span
+              >
+            </template>
+            <span v-if="counts[s.id].left" title="Older than the days set in Log Import, or never named by the robot."
+              >{{ counts[s.id].left }} left on the robot</span
+            >
+            <button
+              v-if="counts[s.id].stuck.length"
+              class="gl-stuck"
+              :aria-expanded="active === s.id"
+              @click="active = active === s.id ? undefined : s.id"
+            >
+              ⚠ {{ counts[s.id].stuck.length }} {{ counts[s.id].stuck.length === 1 ? 'needs' : 'need' }} attention
+            </button>
+          </div>
+          <small v-if="cardNote(s.id)">{{ cardNote(s.id) }}</small>
+          <div v-if="state.connected[s.id]" class="gl-scanned">
+            <small v-if="state.checked[s.id]" :title="new Date(state.checked[s.id]!).toLocaleString()"
+              >Last scanned {{ scannedAt(state.checked[s.id]!) }}</small
+            >
+            <button :disabled="rescanning.has(s.id)" :aria-label="'Rescan ' + s.name" @click="rescan(s.id)">
+              {{ rescanning.has(s.id) ? 'Scanning…' : '↻ Rescan' }}
+            </button>
+          </div>
+        </div>
       </section>
       <section v-if="active" id="gl-panel">
+        <div v-if="stuck.length" class="gl-problems">
+          <strong>{{ stuck.length }} {{ stuck.length === 1 ? 'log needs' : 'logs need' }} attention</strong>
+          <p>These won't copy by themselves. Nothing has been lost: each is still where it was.</p>
+          <ul>
+            <li v-for="f in stuck" :key="f.key">
+              <code>{{ f.name }}</code>
+              <small
+                >{{ formatBytes(f.bytes) }} · {{ f.robot }} ·
+                {{ stuckRoute(f, stores.find((s) => s.id === active)!.name) }}</small
+              >
+              <span>{{ f.sync?.[active]?.why }}</span>
+            </li>
+          </ul>
+        </div>
         <div class="gl-data">
           <template v-if="active === 'local'"
             ><div>
@@ -547,7 +632,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           <small>{{ countFiles(visible.length) }} · {{ sum(visible.map((r) => r.file)) }}</small>
         </div>
         <button v-if="asking" @click="cancel()">Cancel</button>
-        <button v-else :disabled="busy" @click="act({ kind: 'refresh' })">↻ Refresh</button>
+        <button v-else :disabled="busy" @click="act({ kind: 'refresh' })">↻ Rescan all</button>
         <div class="gl-tabs">
           <button
             v-for="tab in ['Matches', 'Files'] as const"

@@ -198,7 +198,7 @@ Logs move between the robot, this computer, USB drives and Google Drive. One pla
 ```
 
 - **State** (`state.ts`): what's wanted, and what's known of each store. Only `apply(state, event)` changes it, at once and with no I/O.
-- **Planner** (`planner.ts`): a pure function, `plan(state, now)`, run after every change. It gives the tasks to do, a reason for every log left waiting, and when to look again.
+- **Planner** (`planner.ts`): a pure function, `plan(state, now)`, run after every change. It gives the tasks to do, every copy still to be made, a reason for every log left waiting, and when to look again. The table's rows are marked with these (`rows.ts`), and the cards count the rows (`storeCounts`), so the two always agree.
 - **Engine** (`engine.ts`): one queue each for the robot, USB, Drive and this computer, so a slow stick holds nothing else up. Copies between two devices go in the slower one's queue.
 - **Stores** (`log-library/local-store.ts`, `usb-store.ts`, `drive-store.ts`, and `offload-service.ts` for the robot): report what they hold, and do the copying.
 - **Publisher** (`publisher.ts`): sends the window what's changed, at most four times a second. Log Library, Log Import, Log Export and the nav bar never ask on a timer.

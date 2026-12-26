@@ -6,7 +6,8 @@ import { test } from 'node:test';
 
 import { goneMs, listEveryMs, pairKey, plan, refusedMs, retryAfterMs, type CopyTask, type Plan } from '@main/sync/planner';
 import { apply, copyId, initialState, originOf, stampOf, storeKey, type Copy, type SyncEvent, type SyncState, type Wanted } from '@main/sync/state';
-import type { Source } from '@shared/log-library';
+import { rowsOf } from '@main/log-library/rows';
+import { storeCounts, type Source } from '@shared/log-library';
 
 const t0 = Date.parse('2026-12-25T12:00:00Z');
 const everything: Partial<Wanted> = { robotPull: true, usbPull: true, usbPush: true, drivePull: true, drivePush: true, offloadDays: 7 };
@@ -271,6 +272,45 @@ test('what was found out before a store went, or missed what changed meanwhile, 
 // Random worlds, with the plan carried out as the workers would, a step at a
 // time: it ends with nothing left to do, never copies into a store that
 // hasn't been listed, and never loses the longest version of anything.
+test('the cards count each log once, and tell waiting from stuck', () => {
+  const count = (world: World, store: Source) => {
+    const { stuck, why, ...counts } = storeCounts(rowsOf(world.state, world.plan()), store);
+    return { ...Object.fromEntries(Object.entries(counts).filter(([, n]) => n)), ...(stuck.length && { stuck: stuck.map((f) => f.name) }), ...(why.length && { why }) };
+  };
+  const logs = [copy('local', 'both'), copy('drive', 'both'), copy('local', 'here!', { name: 'here.hoot' }), copy('drive', 'there!!', { name: 'there.hoot' })];
+  assert.deepEqual(count(new World(logs, {}), 'drive'), { inSync: 1, onlyHere: 1, onlyThere: 1 });
+  const world = new World(logs, only('drivePush', 'drivePull'));
+  assert.deepEqual(count(world, 'drive'), { inSync: 1, pull: 1, push: 1 });
+  // Being copied is still pending.
+  const { key } = world.plan().tasks.find((t) => t.kind === 'copy' && t.to === 'drive')!;
+  world.do({ type: 'started', keys: [key] });
+  assert.deepEqual(count(world, 'drive'), { inSync: 1, pull: 1, push: 1 });
+  // Drive refusing is only a wait. A different log in its place isn't.
+  world.do({ type: 'failed', key, message: 'Try later', retry: 'later', store: 'drive', at: t0 });
+  assert.deepEqual(count(world, 'drive'), { inSync: 1, pull: 1, push: 1, why: ["Didn't copy: Try later"] });
+  world.do({ type: 'failed', key, message: 'Another is there', retry: 'file', at: t0 });
+  assert.deepEqual(count(world, 'drive'), { inSync: 1, pull: 1, stuck: ['here.hoot'] });
+  // Rescanning another store doesn't try it again; rescanning this one does.
+  world.do({ type: 'refresh', store: 'usb' });
+  assert.deepEqual([world.state.failures.size, world.state.stores.usb.due, world.state.stores.drive.due], [1, true, false]);
+  world.do({ type: 'refresh', store: 'drive' });
+  assert.deepEqual([world.state.failures.size, world.state.stores.drive.due], [0, true]);
+  // What's in both stays so while either is looked at again, or can't be.
+  world.do({ type: 'changed', store: 'local' });
+  assert.deepEqual(count(world, 'drive'), { inSync: 1, checking: 2 });
+  // Not read yet: neither here nor there until it is.
+  const unread = new World([copy('usb', 'same', { hash: undefined }), copy('local', 'same')], only('usbPush'));
+  assert.deepEqual(count(unread, 'usb'), { checking: 2 });
+  unread.do({ type: 'hashed', id: `usb|usb/${name}`, stamp: stampOf(copy('usb', 'same')), hash: 'same' });
+  assert.deepEqual(count(unread, 'usb'), { inSync: 1 });
+  // On the robot: too old is left there, still being written is a wait.
+  const old = copy('robot', 'old', { ref: '/old', name: 'FRC_20261101_100000.wpilog' });
+  const now = copy('robot', 'now', { ref: '/now', name: 'FRC_20261225_110000.wpilog' });
+  const robot = new World([old, now], only('robotPull'), ['local', 'robot']);
+  robot.do({ type: 'wanted', wanted: { offloadDays: 7 } }, { type: 'writing', paths: new Set(['/now']) });
+  assert.deepEqual(count(robot, 'robot'), { pull: 1, left: 1, why: ['The robot is still writing it.'] });
+});
+
 test('carrying out plans always finishes, and never guesses or loses a log', () => {
   let seed = 7;
   const random = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };

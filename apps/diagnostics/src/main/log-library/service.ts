@@ -66,8 +66,10 @@ export async function libraryState(): Promise<LibraryState> {
   };
   const errors: LibraryState['errors'] = {};
   const checked: LibraryState['checked'] = {};
+  const connected: LibraryState['connected'] = {};
   for (const store of ['local', 'usb', 'robot', 'drive'] as const) {
     const facts = stores[store];
+    connected[store] = facts.here;
     if (facts.error) errors[store] = facts.error;
     if (facts.known && facts.listedAt !== null) checked[store] = new Date(facts.listedAt).toISOString();
   }
@@ -90,11 +92,12 @@ export async function libraryState(): Promise<LibraryState> {
     busy: busyText(),
     driveActivity: driveDoing(),
     errors,
-    checked
+    checked,
+    connected
   };
 }
 
-export const libraryFiles = (): LogEntry[] => rowsOf(sync.state, sync.current.held);
+export const libraryFiles = (): LogEntry[] => rowsOf(sync.state, sync.current);
 
 // Logs are being copied: not the time to change where they're kept.
 export function libraryBusy() {
@@ -203,15 +206,15 @@ async function transfer(store: Destination, direction: 'pull' | 'push', keys: st
   if (message) throw Error(message);
 }
 
-async function refresh() {
-  driveError = '';
-  dispatch({ type: 'refresh' });
-  await usbChanged();
+async function refresh(only?: Source) {
+  if (!only || only === 'drive') driveError = '';
+  dispatch({ type: 'refresh', store: only });
+  if (!only || only === 'usb') await usbChanged();
   const listed = (store: Source) => {
     const facts = sync.state.stores[store];
     return !facts.here || (store === 'robot' && sync.state.robot.downloading) || (!facts.due && facts.touched === null);
   };
-  await sync.until(() => (['local', 'usb', 'drive', 'robot'] as const).every(listed));
+  await sync.until(() => (only ? [only] : (['local', 'usb', 'drive', 'robot'] as const)).every(listed));
 }
 
 // Signing in and choosing a folder: one at a time, and can be cancelled.
@@ -241,7 +244,7 @@ export async function libraryAction(action: LibraryAction) {
         return dispatch({ type: 'wanted', wanted: { shown: true } });
       case 'refresh':
         dispatch({ type: 'wanted', wanted: { shown: true } });
-        return await refresh();
+        return await refresh(action.store);
       case 'cancel':
         return await stop(action.store);
       case 'transfer':

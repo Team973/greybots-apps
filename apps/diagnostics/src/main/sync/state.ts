@@ -151,11 +151,19 @@ export type SyncEvent =
   | { type: 'wanted'; wanted: Partial<Wanted> }
   | { type: 'requested'; request: TransferRequest }
   | { type: 'requestOver'; id: number }
-  | { type: 'refresh' }
+  // Of one store, or all of them.
+  | { type: 'refresh'; store?: Source }
   | { type: 'reset'; compared: Map<string, boolean>; dealt: [CopyId, string][] }
   // How the work went.
   | { type: 'started' | 'done'; keys: string[] }
   | { type: 'failed'; key: string; message: string; retry: Retry; store?: Source; at: number };
+
+// Whether a task was with that store. Every copy is to or from this
+// computer, so that doesn't count.
+const isAbout = (key: string, store: Source) => {
+  const where = key.split('|')[1] ?? '';
+  return where === store || (store !== 'local' && where.split('→').includes(store));
+};
 
 const absent = (): StoreFacts => ({ here: false, generation: 0, known: false, stale: false, again: false, listedAt: null, due: false, error: '', touched: null });
 
@@ -297,8 +305,10 @@ export function apply(state: SyncState, event: SyncEvent): void {
       state.requests = state.requests.filter((request) => request.id !== event.id);
       break;
     case 'refresh':
-      state.failures.clear();
-      for (const [name, store] of Object.entries(state.stores)) store.due = name !== 'robot' || state.wanted.robot;
+      for (const [key, failure] of state.failures) if (!event.store || failure.store === event.store || isAbout(key, event.store)) state.failures.delete(key);
+      for (const [name, store] of Object.entries(state.stores)) {
+        if (!event.store || name === event.store) store.due = name !== 'robot' || state.wanted.robot;
+      }
       break;
     case 'reset':
       // Another data folder: none of what's known of this computer, or of

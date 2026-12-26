@@ -1,6 +1,8 @@
 import type { LibraryAction } from '@shared/log-library';
 import type { Settings } from '@shared/settings';
 
+const storeLabels = { local: 'Local', usb: 'USB', robot: 'Robot', drive: 'Drive' };
+
 // These messages survive redaction. Never include arbitrary IPC values,
 // folder URLs, selected file keys or a serialized settings object.
 export function libraryRequest(action: LibraryAction): string | undefined {
@@ -25,7 +27,9 @@ export function libraryRequest(action: LibraryAction): string | undefined {
     case 'cancel':
       return 'Stop transfer';
     case 'refresh':
-      return 'Refresh library';
+      if (action.store === undefined) return 'Refresh library';
+      if (!Object.hasOwn(storeLabels, action.store)) return;
+      return 'Rescan ' + storeLabels[action.store];
     case 'transfer':
       if (
         (action.store === 'drive' || action.store === 'usb') &&

@@ -27,6 +27,8 @@ export interface Held {
   to: Source;
   reason: HeldReason;
   message?: string;
+  // It failed, but is tried again by itself.
+  later?: boolean;
 }
 
 export type Lane = 'local' | 'usb' | 'drive' | 'robot';
@@ -59,6 +61,10 @@ export interface Plan {
   // In the order each lane should take them.
   tasks: Task[];
   held: Held[];
+  // Every copy that's to be made, those being made now included.
+  pending: { id: CopyId; to: Source }[];
+  // Copies still to be read, to tell whether they're the same as others.
+  hashing: Set<CopyId>;
   // When this could change with nothing else happening.
   wakeAt: number | null;
   // How each request stands: over once none of its copies are open.
@@ -88,6 +94,7 @@ export function plan(state: SyncState, now: number): Plan {
   const { wanted, stores, copies, robot } = state;
   const tasks = new Map<string, Task>();
   const held: Held[] = [];
+  const pending: Plan['pending'] = [];
   let wakeAt = Infinity;
   const wake = (at: number) => {
     if (at > now) wakeAt = Math.min(wakeAt, at);
@@ -193,17 +200,17 @@ export function plan(state: SyncState, now: number): Plan {
     return undefined;
   };
 
-  type Verdict = { state: 'copy'; replaces?: CopyId } | { state: 'here'; there?: boolean } | { state: 'held'; reason: HeldReason; message?: string };
+  type Verdict = { state: 'copy'; replaces?: CopyId } | { state: 'here'; there?: boolean } | { state: 'held'; reason: HeldReason; message?: string; later?: boolean };
   const nothing: Verdict = { state: 'here' };
   const isThere: Verdict = { state: 'here', there: true };
-  const hold = (reason: HeldReason, message?: string): Verdict => ({ state: 'held', reason, message });
+  const hold = (reason: HeldReason, message?: string, later?: boolean): Verdict => ({ state: 'held', reason, message, later });
 
   // The table in docs/design.md: the first line that applies wins.
   function decide(copy: Copy, to: Source, group: Copy[], selected: number | null): Verdict {
     const from = copy.store;
     const id = idOf(copy);
     if (!stores[to].here || (to === 'usb' && !state.usbFolder)) return hold('disconnected');
-    for (const store of [to, from]) if (stores[store].error && stores[store].here) return hold('failed', stores[store].error);
+    for (const store of [to, from]) if (stores[store].error && stores[store].here) return hold('failed', stores[store].error, true);
     if (!sure(to) || !sure(from)) return hold('checking');
 
     const there = group.filter((other) => other.store === to && (to !== 'usb' || other.inFolder));
@@ -258,7 +265,7 @@ export function plan(state: SyncState, now: number): Plan {
     const store = from === 'local' ? to : from;
     for (const key of [copyKey(copy, to), storeKey(store)]) {
       const failure = selected !== null ? state.failures.get(key) : waiting(key);
-      if (failure && (selected === null || failure.at >= selected)) return hold('failed', failure.message);
+      if (failure && (selected === null || failure.at >= selected)) return hold('failed', failure.message, failure.retry !== 'file');
     }
     return { state: 'copy', replaces: replaces && idOf(replaces) };
   }
@@ -288,6 +295,7 @@ export function plan(state: SyncState, now: number): Plan {
       else {
         counts.open += 1;
         if (verdict.state === 'copy') {
+          pending.push({ id, to: request.to });
           selected.push(copyTask(copy, request.to, verdict.replaces, request.id));
         }
       }
@@ -299,8 +307,10 @@ export function plan(state: SyncState, now: number): Plan {
       if (copy.store !== from || !copy.bytes) continue;
       const verdict = decide(copy, to, groups.get(plainName(copy.name))!, null);
       if (verdict.state === 'here' && verdict.there && from === 'usb' && state.dealt.get(idOf(copy)) !== String(copy.bytes)) arrived.push(idOf(copy));
-      if (verdict.state === 'copy') automatic.push(copyTask(copy, to, verdict.replaces));
-      else if (verdict.state === 'held') held.push({ id: idOf(copy), to, reason: verdict.reason, message: verdict.message });
+      if (verdict.state === 'copy') {
+        pending.push({ id: idOf(copy), to });
+        automatic.push(copyTask(copy, to, verdict.replaces));
+      } else if (verdict.state === 'held') held.push({ id: idOf(copy), to, reason: verdict.reason, message: verdict.message, later: verdict.later });
     }
   }
   function copyTask(copy: Copy, to: Source, replaces?: CopyId, request?: number): CopyTask {
@@ -322,22 +332,24 @@ export function plan(state: SyncState, now: number): Plan {
       for (const copy of newest) {
         if (copy.store !== 'robot') continue;
         const id = idOf(copy);
-        const no = (reason: HeldReason, message?: string) => { held.push({ id, to: 'local', reason, message }); };
+        const no = (reason: HeldReason, message?: string, later?: boolean) => { held.push({ id, to: 'local', reason, message, later }); };
         if (!sure('local')) no('checking');
         else if (here.has(originOf(copy.ref, copy.bytes, copy.modified))) continue;
         else if (robot.writing.has(copy.ref)) no('live');
         else if (isUnnamedLog(copy.name)) no('unnamed');
         else if (wanted.offloadDays > 0 && recordedAt(copy, now) < now - wanted.offloadDays * dayMs) no('too old');
         else if (state.dealt.get(id) === stampOf(copy)) continue;
-        else if (blocked) no('failed', blocked.message);
+        else if (blocked) no('failed', blocked.message, true);
         else only.push(copy);
       }
       if (only.length) {
         const until = robot.refusal === null ? 0 : robot.askedAt + (robot.refusal ? refusedMs : mayFetchMs);
         if (now >= until) fetches.push({ kind: 'ask', key: 'ask', lane: 'robot' });
         else if (robot.refusal) wake(until);
-        if (robot.refusal === '' && now < until) fetches.push({ kind: 'fetch', key: 'fetch', lane: 'robot', only: only.map((copy) => copy.ref) });
-        else for (const copy of only) held.push({ id: idOf(copy), to: 'local', reason: robot.refusal ? 'robot' : 'checking', message: robot.refusal || undefined });
+        if (robot.refusal === '' && now < until) {
+          fetches.push({ kind: 'fetch', key: 'fetch', lane: 'robot', only: only.map((copy) => copy.ref) });
+          for (const copy of only) pending.push({ id: idOf(copy), to: 'local' });
+        } else for (const copy of only) held.push({ id: idOf(copy), to: 'local', reason: robot.refusal ? 'robot' : 'checking', message: robot.refusal || undefined });
       }
     }
   }
@@ -360,7 +372,7 @@ export function plan(state: SyncState, now: number): Plan {
   }
 
   for (const list of [selected, fetches, automatic, compares, hashes]) list.forEach(add);
-  return { tasks: [...tasks.values()], held, wakeAt: wakeAt === Infinity ? null : wakeAt, requests, arrived };
+  return { tasks: [...tasks.values()], held, pending, hashing: new Set(hashes.flatMap((task) => (task.kind === 'hash' ? [task.id] : []))), wakeAt: wakeAt === Infinity ? null : wakeAt, requests, arrived };
 }
 
 const copyKey = (copy: Copy, to: Source) => `copy|${copy.store}→${to}|${copy.hash ?? `${copy.ref}|${stampOf(copy)}`}`;

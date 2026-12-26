@@ -11,7 +11,20 @@ Each store is checked when it connects, and kept up to date after that. The chec
 - **USB** Pull imports new logs from any USB drive that's plugged in, from its `logs` and `GreybotsDiagnostics-logs` folders. Push copies logs to `GreybotsDiagnostics-logs` in the one folder you choose. Push asks for the folder when you turn it on. The choice is remembered: plug the same drive back in, or restart the app, and syncing carries on. Diagnostics knows the drive by a small hidden file it leaves in the chosen folder (`.greybots-diagnostics-usb.json`), so another drive with the same name isn't written to. The hidden `._` files macOS leaves on a stick are ignored.
 - **Google Drive** is optional. Sign-in and destination selection leave both automatic directions off. After choosing a folder, try a manual transfer with one selected file first.
 
-**Pull** copies missing logs to this computer. **Push** copies missing local logs to the chosen destination. The checkboxes control automatic transfers. Selected transfers work independently. Turning a direction on starts copying immediately. New logs are copied as soon as they arrive. While a Drive direction is on, Drive is checked for other people's logs every two minutes. **Refresh** checks every store now. USB, Drive and the robot each work at their own pace, so a slow stick doesn't hold up the others. A log pulled from one store becomes eligible for push to other enabled destinations. Enable automatic directions only if you want the *whole* archive copied, including future logs. Deletions do not propagate. A log deleted here may return from Drive, or when the robot reconnects, but not from a USB drive it already came from. Select it to bring it back.
+**Pull** copies missing logs to this computer. **Push** copies missing local logs to the chosen destination. The checkboxes control automatic transfers. Selected transfers work independently. Turning a direction on starts copying immediately. New logs are copied as soon as they arrive. While a Drive direction is on, Drive is checked for other people's logs every two minutes. **Rescan** on a store's card checks that store now, and **Rescan all** checks every one. USB, Drive and the robot each work at their own pace, so a slow stick doesn't hold up the others. A log pulled from one store becomes eligible for push to other enabled destinations. Enable automatic directions only if you want the *whole* archive copied, including future logs. Deletions do not propagate. A log deleted here may return from Drive, or when the robot reconnects, but not from a USB drive it already came from. Select it to bring it back.
+
+## What each card says
+
+Each card compares its store with this computer, counting each log once:
+
+- **In sync**: in both places. For the robot that's by name and size.
+- **Pending pull** and **pending push**: to be copied, including those being copied now. If they're waiting for something, the card says what.
+- **Checking**: not read yet, so it may turn out to be in both.
+- **Not on USB**, **not on Google Drive** or **not on this computer**: not being copied, because that direction is off or the log was deleted here.
+- **Left on the robot**: older than the days set in Log Import, or never named.
+- **Need attention**: these won't copy by themselves. Click it to see each log and why. The usual reason is a different log with the same name, which happens when the robot's clock wasn't set. Both are kept where they are.
+
+**Last scanned** can be a while ago on USB without being out of date: it's scanned when it's plugged in or something on it changes.
 
 ## Different lengths of the same log
 

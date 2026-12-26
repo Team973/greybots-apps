@@ -540,6 +540,8 @@ test('UI sync diagnostics retain switches and counts without private input or au
   assert.equal(libraryRequest({ kind: 'option', key: 'secret' as 'usb', value: true }), undefined);
   assert.equal(libraryRequest({ kind: 'cancel' }), 'Stop transfer');
   assert.equal(libraryRequest({ kind: 'refresh' }), 'Refresh library');
+  assert.equal(libraryRequest({ kind: 'refresh', store: 'usb' }), 'Rescan USB');
+  assert.equal(libraryRequest({ kind: 'refresh', store: 'secret' as 'usb' }), undefined);
   assert.equal(
     libraryRequest({ kind: 'transfer', store: 'drive', direction: 'pull', keys: ['secret-file'] }),
     'Drive manual pull (1 selected)'

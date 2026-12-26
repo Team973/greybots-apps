@@ -34,6 +34,46 @@ export interface LogEntry {
   hash?: string;
   // Why it isn't being copied to a store that should have it, by store.
   waiting?: Partial<Record<Source, string>>;
+  // How it stands with each store but this computer. None if it's in both,
+  // or in one and not wanted in the other.
+  sync?: Partial<Record<Source, RowSync>>;
+}
+export interface RowSync {
+  // To be copied from there or to there, now or once `why` is over; not yet
+  // known; stuck until someone does something about `why`; or left on the
+  // robot (too old, or not named).
+  status: 'pull' | 'push' | 'checking' | 'stuck' | 'left';
+  why?: string;
+}
+
+// A store's card in the library: each log counted once.
+export interface StoreCounts {
+  inSync: number;
+  pull: number;
+  push: number;
+  checking: number;
+  left: number;
+  // Not being copied: that direction's off, or it was deleted on purpose.
+  onlyHere: number;
+  onlyThere: number;
+  stuck: LogEntry[];
+  // Why what's pending is waiting.
+  why: string[];
+}
+export function storeCounts(files: LogEntry[], store: Source): StoreCounts {
+  const counts: StoreCounts = { inSync: 0, pull: 0, push: 0, checking: 0, left: 0, onlyHere: 0, onlyThere: 0, stuck: [], why: [] };
+  for (const file of files) {
+    const sync = file.sync?.[store];
+    const [here, there] = [file.copies.includes('local'), file.copies.includes(store)];
+    if (sync?.status === 'stuck') counts.stuck.push(file);
+    else if (sync) {
+      counts[sync.status] += 1;
+      if (sync.why && sync.status !== 'left' && !counts.why.includes(sync.why)) counts.why.push(sync.why);
+    } else if (here && there) counts.inSync += 1;
+    else if (here) counts.onlyHere += 1;
+    else if (there) counts.onlyThere += 1;
+  }
+  return counts;
 }
 export type TransferIndicator = 'idle' | 'running' | 'complete' | 'attention' | 'cancelled';
 export const transferIcons: Record<TransferIndicator, string> = {
@@ -89,9 +129,12 @@ export interface LibraryState {
   driveActivity?: 'scan' | 'pull' | 'push';
   errors: Partial<Record<Source, string>>;
   checked: Partial<Record<Source, string>>;
+  connected: Partial<Record<Source, boolean>>;
 }
 export type LibraryAction =
-  | { kind: 'signIn' | 'signOut' | 'usbFolder' | 'open' | 'refresh' }
+  | { kind: 'signIn' | 'signOut' | 'usbFolder' | 'open' }
+  // Looks in one store again, or all of them.
+  | { kind: 'refresh'; store?: Source }
   // One store's transfers, or everything that's going.
   | { kind: 'cancel'; store?: Destination }
   | { kind: 'folder'; value: string }
