@@ -62,7 +62,22 @@ After a disconnect, what's pushed is the log as last fetched. Press **Fetch agai
 2. Choose **Configure Google Drive destination**, paste the archive root folder's URL or ID, then **Check and use folder**.
 3. Turn on **Pull**, **Push** or both.
 
-Google Drive is off until you turn it on, and the app remembers which. While it's off, Diagnostics never reads the saved sign-in, touches the system's keyring for Drive or contacts Google, so nobody is asked for a keyring password unless they use Drive. Whether it's on is kept in the ordinary settings file, not with the encrypted sign-in. Signing out turns it off. The main process uses [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) to remember the client, refresh token, account, folder and choices. Without secure storage, including Linux's basic text backend, the connection lasts only until exit. **Sign out** forgets the local connection. To revoke the app's grant, remove access in your Google account. If authorization expires, sign out and repeat sign-in.
+Google Drive is off until you turn it on, and the app remembers which. While it's off, Diagnostics never reads the saved sign-in or contacts Google. Signing out turns it off. If authorization expires, sign out and sign in again.
+
+### On a shared laptop
+
+Sign in with the team's **logs-only account**, not your own. It's an ordinary account in the team's Workspace that only has the logs folder shared with it, as an editor. Then the sign-in saved on that laptop can't open anyone's other files. Don't share anything else with that account, or add it to groups that have other folders.
+
+### Where the sign-in is kept
+
+Diagnostics saves a Google refresh token, so that Drive keeps syncing after a restart.
+
+- **Windows:** `drive-session.bin` in the app's data folder, encrypted for your Windows user with [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
+- **macOS and Linux:** `drive-session.json` in the app's data folder, **not encrypted**, with permissions that let only your user read it. Encrypting it would use the system's keyring, which can ask for a password, and on a Mac asks again after updates because the app isn't signed.
+
+Any program running as you, or anyone who gets the file from a backup, could use it. They could read everything that account can open in Drive, not only the logs, and change or delete the files Diagnostics uploaded with it. They couldn't reach Gmail, Calendar or the account's password. Google has no permission that covers only one folder, which is why shared laptops use an account that only has the logs.
+
+**Sign out** deletes the file but doesn't tell Google, since that might sign out other laptops using the same account. If a laptop is lost, remove Diagnostics' access in the [Google account's settings](https://myaccount.google.com/connections), or have a Workspace admin do it.
 
 ## The team's Google client
 
@@ -78,7 +93,7 @@ To sign in from a build made on your own computer, put the downloaded `client_se
 
 Google [doesn't treat a desktop app's client secret as a secret](https://developers.google.com/identity/protocols/oauth2#installed), since anyone can extract it from the app. The [sign-in](https://developers.google.com/identity/protocols/oauth2/native-app) is protected by PKCE and a temporary loopback listener. It's kept out of the public repository so that others don't build apps that use the team's name and quota.
 
-Someone who signed in with their own client JSON in an earlier version stays signed in with it. Signing out and in again moves them to the team's.
+On a Mac or Linux, anyone signed in with an earlier version signs in and chooses the folder once more. On Windows they stay signed in with the client they used, until they sign out.
 
 ## Transfer safety and limits
 

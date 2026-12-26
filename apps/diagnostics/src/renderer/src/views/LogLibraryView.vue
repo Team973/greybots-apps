@@ -567,8 +567,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           <template v-if="active === 'drive' && !enabled('drive')">
             <div><strong>Google Drive</strong><p>Off</p></div>
             <div>
-              While Drive is off, Diagnostics doesn't read your saved Google sign-in or contact Google. Turning it on
-              may make your system ask to unlock its secure storage, if you've signed in before.
+              While Drive is off, Diagnostics doesn't read your saved Google sign-in or contact Google.
             </div>
             <button :disabled="busy" @click="toggleStore('drive')">Turn on Google Drive</button>
           </template>
@@ -597,8 +596,8 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
               reads older flat archives. <strong v-if="state.folder && !state.writable">Read only</strong>
             </div>
             <div v-else>
-              Sign in through your browser with your team Google account. Your system may ask to unlock secure
-              storage to remember your sign-in. Google grants read access across Drive and write access to
+              Sign in through your browser with your team Google account, or the team's logs-only account on a shared
+              laptop. This computer remembers it until you sign out. Google grants read access across Drive and write access to
               app files. Only the chosen folder is scanned.
             </div>
             <div class="gl-actions">

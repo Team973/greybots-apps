@@ -8,6 +8,7 @@ import { get } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { sessionPath } from '@main/log-library/google';
 import { libraryAction, libraryState } from '@main/log-library/service';
 
 test('signing in uses the built-in client, and is remembered', async (t) => {
@@ -15,10 +16,15 @@ test('signing in uses the built-in client, and is remembered', async (t) => {
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   await fs.mkdir(join(home, 'data/logs'), { recursive: true });
   await fs.writeFile(join(home, 'settings.json'), JSON.stringify({ dataDirectory: join(home, 'data'), usbLibrary: false, robotLibrary: false }));
+  const windows = process.platform === 'win32';
+  const keyring = <T>(answer: T) => { assert.ok(windows, 'the keyring can ask for a password'); return answer; };
   Object.assign(safeStorage, {
-    isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'x',
-    encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString()
+    isEncryptionAvailable: () => keyring(true), encryptString: (s: string) => keyring(Buffer.from(s)), decryptString: (b: Buffer) => keyring(b.toString())
   });
+  // From a version that used the keyring everywhere, and a crash while saving.
+  const old = join(home, 'drive-session.bin');
+  if (!windows) await fs.writeFile(old, 'encrypted');
+  await fs.writeFile(sessionPath() + '.part', 'half', { mode: 0o644 });
 
   // The browser: Google sends whoever signed in back to the app.
   let asked = '';
@@ -45,6 +51,13 @@ test('signing in uses the built-in client, and is remembered', async (t) => {
   assert.deepEqual([asked, exchanged], ['demo.apps.googleusercontent.com', 'mock']);
   const state = await libraryState();
   assert.deepEqual([state.options.drive, state.account, state.persistent, state.errors.drive], [true, 'someone', true, 'Configure a Drive folder.']);
-  const saved = JSON.parse(await fs.readFile(join(home, 'drive-session.bin'), 'utf-8'));
+  const saved = JSON.parse(await fs.readFile(sessionPath(), 'utf-8'));
   assert.deepEqual([saved.client.client_id, saved.refresh], ['demo.apps.googleusercontent.com', 'refresh']);
+  if (!windows) {
+    assert.equal((await fs.stat(sessionPath())).mode & 0o777, 0o600, 'only this user can read it');
+    await assert.rejects(fs.stat(old), /ENOENT/);
+  }
+
+  await libraryAction({ kind: 'signOut' });
+  assert.deepEqual((await fs.readdir(home)).filter((file) => file.startsWith('drive-session')), []);
 });
