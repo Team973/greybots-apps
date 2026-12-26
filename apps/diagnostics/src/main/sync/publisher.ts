@@ -4,6 +4,8 @@
 
 import type { SyncChange, SyncSnapshot, SyncView } from '@shared/sync';
 
+import { recording } from '../performance/recorder';
+
 type Part = keyof SyncView;
 export type PartReaders = { [K in Part]: () => SyncView[K] | Promise<SyncView[K]> };
 
@@ -43,6 +45,7 @@ export class Publisher {
     return this.inTurn(async () => {
       await this.sendChanges();
       const view = Object.fromEntries(Object.entries(this.sent).map(([part, text]) => [part, JSON.parse(text)]));
+      recording?.snapshot(view.files?.length ?? 0);
       return { version: this.version, view: view as unknown as SyncView };
     });
   }

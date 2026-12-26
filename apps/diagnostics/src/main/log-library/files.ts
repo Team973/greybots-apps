@@ -71,7 +71,7 @@ const replaceWaits = [50, 100, 200, 400, 800, 1500, 2000];
 
 export async function receiveFile(
   target: string,
-  source: AsyncIterable<Uint8Array>,
+  source: string | AsyncIterable<Uint8Array>,
   file: Pick<LogEntry, 'bytes' | 'hash'>,
   signal: AbortSignal,
   progress?: (bytes: number) => void,
@@ -84,7 +84,10 @@ export async function receiveFile(
   const start = createHash('sha256');
   let size = 0;
   async function* verified() {
-    for await (const chunk of source) {
+    // USB can take a while to open the destination. Open the local log only
+    // when the iterator can catch ENOENT if it disappeared since the scan.
+    const input = typeof source === 'string' ? createReadStream(source) : source;
+    for await (const chunk of input) {
       if (replaces && size < replaces.bytes) start.update(chunk.subarray(0, replaces.bytes - size));
       size += chunk.length;
       if (size > file.bytes) throw new ChecksumError('File grew during transfer.');

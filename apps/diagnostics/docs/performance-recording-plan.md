@@ -2,36 +2,81 @@
 
 ## Progress and next session
 
-**Next action — start Phase 1A.** Implement the standard recorder on `diagnostics/library-responsiveness`, based on `471018b` from [PR #202](https://github.com/Team973/greybots-apps/pull/202). Begin with the bounded recorder and the USB saturation fixture. Keep the application’s existing scheduling and rendering behavior intact for the baseline.
+**Roadmap paused after Phase 1B.** The operator was satisfied with responsiveness during simultaneous Drive and USB transfers. The branch `diagnostics/library-responsiveness` combines the recorder, the measured inventory fix and the replay results in one PR stacked on [#202](https://github.com/Team973/greybots-apps/pull/202).
+
+**If delays recur**, record the affected workflow from the gear and press F8 when it feels slow. Inspect the marked interval before choosing a change. For slow switches, first measure native confirmation dialog boundaries and time from acceptance to visible feedback in Phase 2A. For a large USB import, look for nested claim replans. The [upload progress idea](#deferred-idea--more-frequent-drive-upload-progress) remains deferred.
 
 | Phase | Status | Evidence or remaining question |
 | --- | --- | --- |
 | Investigation and design | Complete | Independent review incorporated. Synthetic tests found repeated USB replanning and Vue regrouping on unchanged inventory. |
-| 1A · Instrument | Ready to start | No recorder implemented. Can we explain a marked delay through the gear and MCP? |
-| 1B · Optimize | Awaiting baseline | Which stalls affect real sessions, and how much does a targeted fix help? |
+| 1A · Instrument | Complete | Window, synthetic saturation and HTTP MCP checks passed. Operator baseline below. |
+| 1B · Optimize | Complete | Repeat sorts fell from 214 to zero. No recurring stalls during sustained transfers. |
 | 2A / 2B · Measure and improve feedback | Conditional | Do controls still feel slow or unclear after the major stalls are gone? |
 | 3 · Further cycles | Conditional | Add only the measurement needed for a remaining problem. |
 
 **Handoff rule.** Read this section and the phase scope below, then check the current branch, working tree and recent changes against the tracker. Resume partial work before starting a new phase. When asked to start the next phase, implement the next action above. At each handoff update the table and replace the next action with a concrete task. Record the branch or PR, tests run, workload, before/after measurements, unresolved questions and any missing evidence. Keep private recordings out of git. If the stopping criteria are met, mark the roadmap paused.
 
-### Evidence so far
+### Phase 1B inventory experiment
+
+- Baseline on macOS, Diagnostics 0.1.5, Electron 44.7.0. The operator reported improved responsiveness. Over 293.6 seconds with 382–452 logs, USB and Drive transfers and store switches, 214 of 316 inventory sorts used the same array and consumed 1.60 seconds total. No marks or drops. The longest main delay (27.1 seconds) coincided with a missing-file USB error. The restart includes the separate USB stream fix.
+- Vue now checks the files array identity before sorting. A fresh snapshot still rebuilds rows. The isolated [window test](../test/inventory-window.cjs) sent 20 robot updates followed by one replacement inventory. The result was one sort and zero repeats. Run from apps/diagnostics with `../../node_modules/.bin/electron test/inventory-window.cjs` after building.
+- Electron's active and idle counters both stayed at zero during idle and deliberate CPU work. Schema 2 reports loop utilization only when counters advance, and separately reports main-thread CPU as a fraction of one core where available. CPU cannot measure blocked waits. The isolated window verified a nonzero CPU sample and unavailable loop utilization. Build, type check and all 32 Node test files passed.
+
+### Operator replay and stopping decision
+
+Both sessions ran on the same Mac. The replay lasted 297.3 seconds with 382 logs. Its transfer log showed 81 Drive downloads, 110 USB publications and 20 Drive uploads. One early USB push encountered a missing file and the app continued. Neither recording had problem marks or dropped events.
+
+| Observed measure | Baseline | Replay |
+| --- | ---: | ---: |
+| Worst main-loop timer lateness | 27,117 ms | 565 ms |
+| Worst scheduled reconciliation wait | 1,228 ms | 16.6 ms |
+| Oldest unplanned event | 1,228 ms | 7.4 ms |
+| Worst inventory sort | 15.4 ms | 9.3 ms |
+| Same-array sorts / all sorts | 214 / 316 | 0 / 180 |
+| Worst renderer long task | 1,499 ms | 1,965 ms |
+
+All six replay probe delays over 50 ms occurred in the first 36 seconds, around three switch confirmations. The worst renderer task ended just before Drive Push was enabled. Dialog timing was unavailable, so these are correlations. The replay still exceeded the provisional 500 ms target once. There were no probe delays above 50 ms in the remaining 261 seconds. Main-thread CPU averaged 9.6% of one core.
+
+Workloads differed and the baseline included an exception. The isolated window test supports attributing eliminated repeat sorts to the Vue change. These two sessions cannot establish the change's effect on overall latency. Neither exercised the synthetic USB import claim burst. Click-to-feedback latency remains unknown.
+
+### Initial investigation
 
 - The synthetic 1,000-file USB claim loop produced 999 inline replans and a roughly 1.5 s main-loop stall. See [required saturation tests](#required-saturation-tests) for the reproduction. No physical USB device was involved.
-- A Vue microbenchmark with 1,000 unchanged logs spent about 16–18 ms regrouping after a robot progress update, before DOM work. Isolating the file dependency reused the groups. Neither experiment establishes frequency or impact in real sessions. No responsiveness fixes have been applied yet.
+- A Vue microbenchmark with 1,000 unchanged logs spent about 16–18 ms regrouping after a robot progress update, before DOM work. Isolating the file dependency reused the groups. These experiments motivated the operator baseline.
+
+### Phase 1A first replay
+
+On Node 26.0.0, [performance.test.ts](../test/performance.test.ts) used the real engine and USB claim loop with synthetic USB Pull into an empty local store. No device I/O, other stores or clicks. Times below are milliseconds from one full-suite run with a 50-file warmup. Off and on are independent elapsed measurements of the same loop.
+
+| Files | Off | On | Scheduled wait | Probe lateness | Oldest unplanned | Inline plans |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 18.7 | 17.2 | 17.4 | 3.3 | 0.31 | 99 |
+| 500 | 387.8 | 217.9 | 218.1 | 198.9 | 0.26 | 499 |
+| 1,000 | 895.2 | 841.5 | 841.9 | 823.6 | 0.48 | 999 |
+
+An earlier focused run measured 895.6 ms off and 969.8 ms on at 1,000 files. The stall reproduces, but overhead remains inconclusive. These single pairs lack randomized repeats and the full suite ran alongside a build.
+
+`npm run test:diagnostics` passed 32 of 32 files. `npm run build:diagnostics` passed. Controls cover a simulated five-second stall without sync work, a responsive simulated scan, coalescing, restart, buffer overflow and private strings. USB timings separate discovery, directory and metadata reads, overall scan, inventory application, grouping, claims and import. The final 1,000-file replay measured 838.6 ms off, 832.2 ms on, 832.6 ms scheduled wait, 814.1 ms probe lateness and 999 inline replans.
+
+### Phase 1A window and sharing checks
+
+- Ran production assets in Electron with isolated local settings, empty logs and robot, Drive and USB sync off. Checked the gear at 820 × 620 with the MCP prompt expanded, the mark button and F8, long tasks, inventory recomputation, sharing, unsharing and JSON export. A five-second artificial main-thread block produced 5,004 ms probe lateness. All 602 marks survived in the events, with 100 in the bounded mark index and zero renderer evictions.
+- [HTTP MCP tests](../test/mcp.test.ts) compare the same report used by the gear with the authenticated result. They check redaction, pagination, rejected stale IDs, consent and revocation. Session tests cover wrong windows and frames, calibration, malformed chunks, partial drain and renderer loss.
+- Full overhead and peak memory estimates are outstanding. Treat results across sleep, drift or interrupted capture as incomplete. The report flags these gaps. Subsequent operator sessions covered physical USB and Drive. A live robot workload remains untested. No settings, planner decisions or transfer scheduling were changed for the baseline.
 
 ## Phased rollout
 
-Alternate instrumentation and optimization in separate PRs. Each instrumentation phase answers a specific question. Each optimization phase uses that evidence to select a change, then replays the same workload. Keep measuring with the existing recorder while it can answer the next question. Expand it only when a remaining problem needs evidence we lack.
+For future cycles, alternate instrumentation and optimization in separate PRs. Each instrumentation phase answers a specific question. Each optimization phase uses that evidence to select a change, then replays the same workload. Keep measuring with the existing recorder while it can answer the next question. Expand it only when a remaining problem needs evidence we lack.
 
 ### Phase 1A — Explain major stalls
 
-Deliver one instrumentation PR. The first useful result is a recording someone can mark, stop, inspect in the gear and explicitly share with an assistant through MCP.
+The first useful result is a recording someone can mark, stop, inspect in the gear and explicitly share with an assistant through MCP.
 
-- [ ] Build opt-in, bounded main and renderer buffers, clock alignment, capture loss reporting, sender validation, privacy checks and teardown. Preserve existing transfer logs.
-- [ ] Implement the three [saturation measurements](#resource-health-in-standard-recording), main-loop utilization, planner durations and counts, USB scan and synchronous batch spans. Run the USB burst and controls before expanding coverage.
-- [ ] Add basic IPC timing, snapshot counts, renderer long tasks and inventory recomputation counts and durations. Report only measured resource health fields. Label missing evidence.
-- [ ] Add gear controls, an in-app problem marker, compact results, sanitized structured export and both [read-only MCP tools](#read-only-mcp-tools) with per-recording consent. Use one analyzer for those outputs.
-- [ ] Verify [Phase 1A acceptance](#phase-1a-acceptance), then capture a representative baseline before changing application behavior.
+- [x] Build opt-in, bounded main and renderer buffers, clock alignment, capture loss reporting, sender validation, privacy checks and teardown. Preserve existing transfer logs.
+- [x] Implement the three [saturation measurements](#resource-health-in-standard-recording), main-loop utilization, planner durations and counts, USB scan and synchronous batch spans. Run the USB burst and controls before expanding coverage.
+- [x] Add basic IPC timing, snapshot counts, renderer long tasks and inventory recomputation counts and durations. Report only measured resource health fields. Label missing evidence.
+- [x] Add gear controls, an in-app problem marker, compact results, sanitized structured export and both [read-only MCP tools](#read-only-mcp-tools) with per-recording consent. Use one analyzer for those outputs.
+- [x] Capture a representative baseline before changing application behavior. See [window checks](#phase-1a-window-and-sharing-checks) and the limitations above for the acceptance evidence.
 
 ### Phase 1B — Remove measured stalls
 
@@ -48,6 +93,14 @@ Use Phase 2A recordings to choose among earlier command acknowledgement, indepen
 ### Phase 3 — Further cycles only as needed
 
 For each unexplained bottleneck, pair a narrowly scoped measurement PR with an evidence-based optimization PR. Possible additions include a detailed Debug timeline, CLI, Perfetto conversion, deep Chromium traces, exact worker queue attribution or an automated Electron benchmark harness. Select these individually. A worker-thread migration would require evidence that simpler changes cannot meet the goal.
+
+### Deferred idea — more frequent Drive upload progress
+
+The [Drive uploader](../src/main/log-library/drive.ts) advances the byte count when Drive acknowledges each 8 MiB chunk. At 1 Mbps that can leave the progress bar still for about 67 seconds. Revisit if slow connections make an active upload look stuck.
+
+Try adaptive chunk sizes with the existing HTTP requests. Start at 1 MiB, use recent acknowledgement times to aim for 1–2 seconds per chunk, and carry the estimate across files in the same transfer session. Keep chunks between 256 KiB and 8 MiB in [Drive’s required 256 KiB increments](https://developers.google.com/workspace/drive/api/guides/manage-uploads#http---multiple-requests), except for the final chunk. Keep showing only bytes Drive confirms. Avoid middleware or a transport rewrite.
+
+Compare update intervals, total throughput and request counts against fixed 8 MiB chunks on fast Wi-Fi and a throttled hotspot. Verify partial acknowledgements and cancellation before adopting the change.
 
 ### When to stop
 

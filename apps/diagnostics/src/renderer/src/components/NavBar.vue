@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 
+import { active, mark, marked } from '@/performance';
 import QuickSettings from '@/components/QuickSettings.vue';
 import { captureChart, shareRequest, openRequest } from '@/sharing';
 import { transferIcons, type TransferIndicator } from '@shared/log-library';
@@ -57,6 +58,9 @@ const interrupted = computed(() => !!offload.value && !offload.value.running && 
     <RouterLink id="robot-status" to="/import" class="robot-badge" :class="robot.state" :title="robot.title">
       <span class="dot" aria-hidden="true"></span>{{ robot.label }}<span v-if="interrupted" class="interrupted"> · Download interrupted</span>
     </RouterLink>
+    <button v-if="active" id="mark-problem" class="nav-button" title="Recording · F8 to mark a problem" @click="mark">
+      ● Mark problem ({{ marked }})
+    </button>
     <button id="open-settings" class="nav-button settings-button" aria-label="Settings" title="Settings" @click="settingsOpen = true">
       <span aria-hidden="true">⚙️</span>
     </button>
@@ -105,6 +109,12 @@ const interrupted = computed(() => !!offload.value && !offload.value.running && 
   cursor: pointer;
 }
 
+#mark-problem, #open-settings {
+  position: sticky;
+  right: 0;
+  background: var(--header-color);
+}
+#mark-problem { right: 44px; box-shadow: inset 0 0 0 1px currentColor; }
 .nav-button:hover,
 .nav-button.router-link-exact-active {
   background-color: var(--header-hover-color);

@@ -141,6 +141,26 @@ test('Drive publishes only verified bytes, handles partial acknowledgements and 
   assert.equal(patched, 1);
 });
 
+test('USB push reports a vanished local log as a file error and cleans up the partial copy', async (t) => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'library-usb-'));
+  t.after(() => fs.rm(dir, { force: true, recursive: true }));
+  const source = join(dir, 'local.wpilog');
+  const target = join(dir, name);
+  const file = { bytes: 6, hash: hash('abcdef') };
+  await fs.writeFile(source, 'abcdef');
+  const open = fs.open;
+  const pending = t.mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
+    await fs.unlink(source);
+    return open(...args);
+  });
+  await assert.rejects(receiveFile(target, source, file, signal), { code: 'ENOENT', path: source });
+  pending.mock.restore();
+  assert.deepEqual(await fs.readdir(dir), []);
+  await fs.writeFile(source, 'abcdef');
+  await receiveFile(target, source, file, signal);
+  assert.equal(await fs.readFile(target, 'utf8'), 'abcdef');
+});
+
 test('interruption, corruption, and failed file sync never publish a partial log', async (t) => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'library-download-'));
   t.after(() => fs.rm(dir, { force: true, recursive: true }));

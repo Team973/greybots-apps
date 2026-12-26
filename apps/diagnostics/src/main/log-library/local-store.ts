@@ -10,6 +10,7 @@ import { ioLog } from '../io-log';
 import { liveIn } from '../offload/live-logs';
 import { loadIndex } from '../offload/offload-index';
 import { LocalReader } from '../offload/readers';
+import { recording } from '../performance/recorder';
 import { loadSettings } from '../settings-store';
 import { signalLogs } from '../signals-service';
 import { dispatch, sync, type Work } from '../sync/engine';
@@ -49,10 +50,16 @@ export const saveHashes = async () =>
 export async function listStore(store: Source, read: () => Promise<Copy[]>) {
   const { generation } = sync.state.stores[store];
   dispatch({ type: 'listing', store });
+  let scanned = store === 'usb' ? recording?.usb('usbScan') : undefined;
   try {
     const copies = await read();
+    scanned?.(copies.length);
+    scanned = undefined;
+    const applied = store === 'usb' ? recording?.usb('usbApply') : undefined;
     dispatch({ type: 'listed', store, generation, copies, at: Date.now() });
+    applied?.(copies.length);
   } catch (error) {
+    scanned?.(0, true);
     dispatch({ type: 'listFailed', store, generation, message: problemText(error) });
     if (sync.state.stores[store].generation === generation) {
       ioLog({ area: 'library', op: store + ' scan', outcome: 'fail', message: failureCode(error) });

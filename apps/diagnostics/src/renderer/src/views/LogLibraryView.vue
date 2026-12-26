@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { capture } from '@/performance';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useSettingsStore } from '@/stores/settings-store';
@@ -126,19 +127,26 @@ async function rescan(id: Source) {
     rescanning.value.delete(id);
   }
 }
+// Progress updates replace the sync view but keep the same files array.
+// Let Vue compare its identity before rebuilding the sorted rows.
+const inventory = computed(() => sync.view?.files);
 const files = computed(() => {
-  const all = state.value?.files ?? [];
+  const all = inventory.value ?? [];
+  const finish = capture?.inventory(0, all);
   const sessions = new Map(
     all.filter((f) => f.session && f.name.toLowerCase().endsWith('.wpilog')).map((f) => [f.session, groupInfo(f)])
   );
-  return all
+  const sorted = all
     .map((file) => ({ file, ...(sessions.get(file.session) || groupInfo(file)) }))
     .sort((a, b) => b.date.localeCompare(a.date) || a.label.localeCompare(b.label, undefined, { numeric: true }));
+  finish?.();
+  return sorted;
 });
 const values = (key: 'year' | 'event' | 'robot') =>
   [...new Set(files.value.map((r) => (key === 'robot' ? r.file.robot : r[key])))].filter(Boolean);
-const visible = computed(() =>
-  files.value.filter(
+const visible = computed(() => {
+  const finish = capture?.inventory(1, files.value);
+  const filtered = files.value.filter(
     (r) =>
       (!year.value || year.value === r.year) &&
       (!event.value || r.event === event.value) &&
@@ -147,9 +155,12 @@ const visible = computed(() =>
       (r.file.name + ' ' + r.label + ' ' + r.event + ' ' + r.file.robot)
         .toLowerCase()
         .includes(search.value.trim().toLowerCase())
-  )
-);
+  );
+  finish?.();
+  return filtered;
+});
 const groups = computed(() => {
+  const finish = capture?.inventory(2, visible.value);
   const result = new Map<string, Map<string, { label: string; robot: string; date: string; files: LogEntry[] }>>();
   for (const item of visible.value) {
     const title = item.year + ' · ' + item.event;
@@ -159,6 +170,7 @@ const groups = computed(() => {
       matches.set(item.key, { label: item.label, robot: item.file.robot, date: item.date, files: [] });
     matches.get(item.key)!.files.push(item.file);
   }
+  finish?.();
   return result;
 });
 const picked = computed(() => visible.value.map((r) => r.file).filter((f) => selected.value.has(f.key)));
