@@ -218,6 +218,9 @@ onUnmounted(() => {
 const clicked = ref<Partial<StoreOptions>>({});
 const isOn = (key: keyof StoreOptions) => clicked.value[key] ?? !!state.value?.options[key];
 async function flip(key: keyof StoreOptions, value: boolean) {
+  // Only once the click is over: the browser then puts a prevented checkbox
+  // back as it was, over anything shown before that.
+  await new Promise((resolve) => setTimeout(resolve));
   clicked.value[key] = value;
   error.value = '';
   try {
