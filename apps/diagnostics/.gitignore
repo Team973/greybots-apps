@@ -1,2 +1,6 @@
 out
 release
+
+# Local Google Desktop OAuth configuration and session
+client_secret*.json
+drive-session.bin*

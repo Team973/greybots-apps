@@ -1,10 +1,10 @@
 // Clearing logs off the robot (#139): only logs this app has just downloaded,
 // only once someone has said so twice, and never one that may still be being
-// written. Logs pile up on the roboRIO (and its USB drive) over an event;
+// written. Logs pile up on the robot (and its USB drive) over an event;
 // these are the ones safely on this laptop.
 //
 // A log is left on the robot when:
-// - it's still named FRC_TBD_ (a data log not yet named for its match), or
+// - it's still named FRC_TBD_ or WPILIB_TBD_ (a data log not yet named for its match), or
 //   isn't a match log (the robot program's own .log is always open);
 // - it's the newest log in its folder, or changed within `recentMs` of the
 //   newest anything on the robot (the robot's clock may be unset, so its
@@ -99,8 +99,8 @@ export async function planClear(
   const kept: ClearKept[] = [];
   const keep = (c: ClearCandidate, reason: string) => kept.push({ name: c.name, reason });
   for (const c of candidates) {
-    if (isUnnamedLog(c.name) || /^FRC_TBD_/i.test(c.name)) {
-      keep(c, 'not named for its match yet (FRC_TBD_): may still be being written');
+    if (isUnnamedLog(c.name) || /^(?:FRC|WPILIB)_TBD_/i.test(c.name)) {
+      keep(c, 'not named for its match yet (FRC_TBD_ or WPILIB_TBD_): may still be being written');
       continue;
     }
     if (!isLog(c.name)) {

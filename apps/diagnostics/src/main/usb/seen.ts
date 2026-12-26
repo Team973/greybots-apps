@@ -19,29 +19,15 @@ export async function loadSeen(dataDirectory: string): Promise<Set<string>> {
   }
 }
 
-// The logs already in the data folder, by file name and size, wherever
-// they're filed: a log on a drive that's already here (downloaded from the
-// robot, imported, or copied to the drive from here) isn't imported again.
-// Log names carry when they were recorded, so name and size is the log.
-export const storedKey = (name: string, size: number) => `${name.toLowerCase()}|${size}`;
-
-export async function storedLogs(dataDirectory: string): Promise<Set<string>> {
-  const stored = new Set<string>();
-  const walk = async (folder: string) => {
-    for (const entry of await fs.readdir(folder, { withFileTypes: true }).catch(() => [])) {
-      const path = join(folder, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else if (entry.isFile()) {
-        const stat = await fs.stat(path).catch(() => null);
-        if (stat) stored.add(storedKey(entry.name, stat.size));
-      }
-    }
-  };
-  await walk(join(dataDirectory, 'logs'));
-  return stored;
+// One change at a time: imports and copies to a drive can finish together.
+let queue: Promise<unknown> = Promise.resolve();
+export function addSeen(dataDirectory: string, keys: string[]): Promise<void> {
+  const done = queue.then(() => add(dataDirectory, keys));
+  queue = done.catch(() => {});
+  return done;
 }
 
-export async function addSeen(dataDirectory: string, keys: string[]): Promise<void> {
+async function add(dataDirectory: string, keys: string[]): Promise<void> {
   if (keys.length === 0) return;
   const seen = await loadSeen(dataDirectory);
   for (const key of keys) seen.add(key);

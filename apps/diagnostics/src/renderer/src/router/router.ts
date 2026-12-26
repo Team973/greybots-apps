@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router';
+import LogLibraryView from '@/views/LogLibraryView.vue';
 import AutosView from '@/views/AutosView.vue';
 import DebugView from '@/views/DebugView.vue';
 import LogExportView from '@/views/LogExportView.vue';
@@ -23,6 +24,7 @@ const router = createRouter({
     // Signals is what the app opens on.
     { path: '/', redirect: '/signals' },
     { path: '/signals', name: 'signals', component: SignalsView, meta: { title: 'Signals' } },
+    { path: '/library', name: 'log-library', component: LogLibraryView, meta: { title: 'Log Library' } },
     { path: '/reports', name: 'reports', component: ReportsView, meta: { title: 'Reports' } },
     // Autos compared: several robots' autonomous paths on one field.
     { path: '/autos', name: 'autos', component: AutosView, meta: { title: 'Autos' } },

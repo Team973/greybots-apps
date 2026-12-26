@@ -2,31 +2,48 @@
 
 import { BrowserWindow, dialog } from 'electron';
 
-import type { ImportStatus, ImportSummary } from '@shared/import';
+import type { ImportedFile, ImportProgress, ImportStatus, ImportSummary } from '@shared/import';
 import type { IoArea } from '@shared/io-log';
 import { ioLog } from './io-log';
 import { importExtensions, importLogs } from './import/importer';
 import { afterNewLogs, logIdsNow } from './reports';
 import { loadSettings } from './settings-store';
 import { dataDirectory } from './storage';
+import { dispatch } from './sync/engine';
+import { watched } from './sync/publisher';
 
-const status: ImportStatus = { running: false, progress: null, last: null };
+const status = watched<ImportStatus>('imports', { running: false, progress: null, last: null });
+
+const area = (options: ImportRun): IoArea => options.area ?? 'import';
 
 export function importStatus(): ImportStatus {
   return { ...status };
+}
+
+export interface ImportRun {
+  pathBase?: string;
+  source?: string;
+  area?: IoArea;
+  signal?: AbortSignal;
+  replacing?: Map<string, string>;
+  onProgress?(progress: ImportProgress): void;
+  onFile?(file: ImportedFile): void;
 }
 
 // Resolves when it's done, to what happened (or why it didn't start).
 // `area` is where its lines go in the transfer log (a USB drive's, or a
 // person's import).
 export async function runImport(paths: string[], fallbackTeam: number,
-  options: { pathBase?: string; source?: string; area?: IoArea } = {}): Promise<ImportSummary | string> {
+  options: ImportRun = {}): Promise<ImportSummary | string> {
   if (status.running) return 'An import is already running.';
   if (!Number.isInteger(fallbackTeam) || fallbackTeam < 1 || fallbackTeam > 99999) return 'Enter a team number from 1 to 99999.';
   if (paths.length === 0) return 'Nothing to import.';
   status.running = true;
+  // USB's own import is the sync's: one someone starts, it waits for.
+  const byHand = area(options) !== 'usb-import';
+  if (byHand) dispatch({ type: 'importing', on: true });
   const startedAt = new Date().toISOString();
-  const area = options.area ?? 'import';
+  const logArea = area(options);
   try {
     const settings = await loadSettings();
     const directory = dataDirectory(settings);
@@ -35,25 +52,35 @@ export async function runImport(paths: string[], fallbackTeam: number,
     const { files, problems } = await importLogs(directory, paths, {
       fallbackTeam,
       pathBase: options.pathBase,
-      onProgress: (progress) => { status.progress = progress; },
-      onFile: (file) => ioLog({
-        area,
+      signal: options.signal,
+      replacing: options.replacing,
+      onProgress: (progress) => {
+        status.progress = { ...progress };
+        options.onProgress?.(progress);
+      },
+      onFile: (file) => {
+        options.onFile?.(file);
+        ioLog({
+        area: logArea,
         op: 'import',
         outcome: file.outcome === 'copied' ? 'ok' : file.outcome === 'already-here' ? 'skip' : 'fail',
         path: file.from,
         message: [file.outcome === 'already-here' ? 'already here' : '', file.message, file.localPath ? `to ${file.localPath}` : ''].filter(Boolean).join(': ')
-      })
+        });
+      }
     });
     if (files.length === 0 && problems.length === 0) {
       problems.push(`No logs found. Logs are ${importExtensions.join(', ')} files, or zip files of them.`);
     }
     status.last = { startedAt, ...(options.source ? { source: options.source } : {}), finishedAt: new Date().toISOString(), files, problems };
-    for (const problem of problems) ioLog({ area, op: 'import', outcome: 'fail', message: problem });
-    afterNewLogs(before, 'import').catch(() => {});
+    for (const problem of problems) ioLog({ area: logArea, op: 'import', outcome: 'fail', message: problem });
+    afterNewLogs(before, 'import', files.flatMap((f) => (f.grew && f.localPath ? [f.localPath] : []))).catch(() => {});
     return status.last;
   } finally {
     status.running = false;
     status.progress = null;
+    dispatch({ type: 'changed', store: 'local' });
+    if (byHand) dispatch({ type: 'importing', on: false });
   }
 }
 

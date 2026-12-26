@@ -6,9 +6,10 @@
 //
 // Nothing here may touch Node or the DOM.
 
-export type IoArea = 'robot' | 'driver-station' | 'usb-import' | 'import' | 'usb-export' | 'zip';
+export type IoArea = 'library' | 'robot' | 'driver-station' | 'usb-import' | 'import' | 'usb-export' | 'zip';
 
 export const ioAreaLabels: Record<IoArea, string> = {
+  library: 'Log Library',
   robot: 'Download from bot',
   'driver-station': 'Driver Station logs',
   'usb-import': 'USB import',
@@ -50,6 +51,13 @@ export function ioLogLine(entry: IoLogEntry): string {
     entry.ms === undefined ? '' : `${Math.round(entry.ms)} ms`,
     (entry.message ?? '').replace(/\s+/g, ' ')
   ].join('\t');
+}
+
+// Non-library operations can put paths, addresses and free-form system
+// errors in messages. Keep the operation, timing and outcome in the export.
+// Library messages are code-only diagnostics maintained by log-library/batch.
+export function exportLogLine(entry: IoLogEntry): string {
+  return ioLogLine({ ...entry, path: undefined, message: entry.area === 'library' ? entry.message : undefined });
 }
 
 export interface IoLogFilter {

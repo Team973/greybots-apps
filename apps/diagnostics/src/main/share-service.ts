@@ -1,3 +1,4 @@
+import { syncFile } from './staged-file';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import { join } from 'node:path';
@@ -48,6 +49,7 @@ export async function resolveShare(link: string, locate: boolean): Promise<Snaps
   try {
     await fs.copyFile(filePaths[0], tmp);
     if ((await hash(tmp)) !== view.logId) throw Error('Wrong WPILOG checksum.');
+    await syncFile(tmp, bytes);
     await fs.link(tmp, join(folder, 'shared.wpilog'));
   } finally {
     await fs.rm(tmp, { force: true });

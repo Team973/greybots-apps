@@ -11,6 +11,16 @@ const settingsPath = () => join(app.getPath('userData'), 'settings.json');
 
 let cached: Settings | null = null;
 
+const uploadListeners = new Set<(count: number) => void>();
+export function watchUploadWorkers(resize: (count: number) => void) {
+  uploadListeners.add(resize);
+  return () => uploadListeners.delete(resize);
+}
+
+// Told after the settings are saved.
+const listeners = new Set<(settings: Settings) => void>();
+export const onSettings = (listener: (settings: Settings) => void) => { listeners.add(listener); };
+
 export async function loadSettings(): Promise<Settings> {
   if (cached) return cached;
 
@@ -34,5 +44,10 @@ export async function storeSettings(settings: Settings): Promise<void> {
   await fs.mkdir(app.getPath('userData'), { recursive: true });
   await fs.writeFile(temporary, JSON.stringify(settings, null, 2), 'utf-8');
   await fs.rename(temporary, settingsPath());
+  const previousWorkers = cached?.driveUploadWorkers;
   cached = settings;
+  if (settings.driveUploadWorkers !== previousWorkers) {
+    for (const resize of uploadListeners) resize(settings.driveUploadWorkers);
+  }
+  for (const listener of listeners) listener(settings);
 }

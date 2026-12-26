@@ -8,7 +8,20 @@ import { defaultShortcuts, normalizeShortcuts, shortcutErrors, type Shortcuts } 
 // the address typed in (a robot on a bench network, a simulator, ...).
 export type AddressMode = 'team' | 'manual';
 
+export const maxDriveWorkers = 4;
+export function driveWorkerCount(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= maxDriveWorkers ? value : 1;
+}
+
 export interface Settings {
+  driveUploadWorkers: number;
+  robotLibrary: boolean;
+  usbLibrary: boolean;
+  // Google Drive's on. Kept here rather than with the sign-in, which is
+  // encrypted: with Drive off, the system's keyring is never touched.
+  driveLibrary: boolean;
+  // An AI assistant on this computer can use the app (main/mcp/).
+  mcpServer: boolean;
   teamNumber: number;
   addressMode: AddressMode;
   // An IP address or hostname. Only used in manual mode.
@@ -35,6 +48,11 @@ export interface Settings {
 }
 
 export const defaultSettings: Settings = {
+  driveUploadWorkers: 1,
+  robotLibrary: true,
+  usbLibrary: true,
+  driveLibrary: false,
+  mcpServer: false,
   teamNumber: 973,
   addressMode: 'team',
   manualAddress: '',
@@ -84,6 +102,11 @@ export function normalizeSettings(raw: unknown): Settings {
   const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
 
   return {
+    driveUploadWorkers: driveWorkerCount(input.driveUploadWorkers),
+    robotLibrary: input.robotLibrary !== false,
+    usbLibrary: input.usbLibrary !== false,
+    driveLibrary: input.driveLibrary === true,
+    mcpServer: input.mcpServer === true,
     teamNumber: typeof input.teamNumber === 'number' && Number.isFinite(input.teamNumber)
       ? Math.trunc(input.teamNumber)
       : defaultSettings.teamNumber,

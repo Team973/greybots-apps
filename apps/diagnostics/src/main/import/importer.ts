@@ -12,6 +12,10 @@
 //   4. otherwise, the team the person gave (Settings' to start with), and
 //      the result says it was assumed.
 
+import { createHash } from 'node:crypto';
+import { digest } from '../log-library/files';
+import { prefixDigest } from '../log-library/versions';
+import { publishFile } from '../staged-file';
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import type { Readable } from 'node:stream';
@@ -19,9 +23,9 @@ import { pipeline } from 'node:stream/promises';
 
 import { hootBus, hootStartTime } from '@shared/hoot';
 import type { ImportedFile, ImportProgress, TeamSource } from '@shared/import';
-import { parseLogName } from '@shared/offload';
+import { isMacCompanion, parseLogName } from '@shared/offload';
 import { logPathSegments, type LogSource } from '@shared/storage-layout';
-import { indexKey, loadIndex, storeIndex } from '../offload/offload-index';
+import { indexKey, openIndexStore } from '../offload/offload-index';
 import { listZip, openZipEntry, type ZipEntry } from './zip';
 
 const sources: Record<string, LogSource> = {
@@ -90,6 +94,7 @@ async function candidatesIn(paths: string[], problems: string[], pathBase?: stri
 
   const found: Candidate[] = [];
   for (const { path, shown } of files) {
+    if (isMacCompanion(path)) continue;
     const extension = extensionOf(path);
     if (extension === '.zip') {
       let entries: ZipEntry[];
@@ -100,7 +105,7 @@ async function candidatesIn(paths: string[], problems: string[], pathBase?: stri
         continue;
       }
       for (const entry of entries) {
-        if (!sources[extensionOf(entry.name)]) continue;
+        if (!sources[extensionOf(entry.name)] || isMacCompanion(entry.name)) continue;
         found.push({
           name: entry.name.slice(entry.name.lastIndexOf('/') + 1),
           from: `${path} › ${entry.name}`,
@@ -216,6 +221,11 @@ export interface ImportOptions {
   // What a team in the path is looked for from, when not what was dropped
   // (single files picked out of a USB drive's folders: the drive's root).
   pathBase?: string;
+  // Stops it: what's been read by then is filed, and the rest left.
+  signal?: AbortSignal;
+  // The shorter version here that a file (by its full path) takes the place
+  // of, where it is.
+  replacing?: Map<string, string>;
 }
 
 // Hoot logs started within this long of each other are from one robot: its
@@ -226,13 +236,26 @@ interface Staged {
   candidate: Candidate;
   result: ImportedFile;
   part: string;
+  hash: string;
+}
+
+// Copies a file in, and says what its SHA-256 is.
+async function stage(source: Readable, part: string, signal?: AbortSignal): Promise<string> {
+  const hash = createHash('sha256');
+  await pipeline(source, async function* (chunks: AsyncIterable<Buffer>) {
+    for await (const chunk of chunks) {
+      hash.update(chunk);
+      yield chunk;
+    }
+  }, createWriteStream(part), { signal });
+  return hash.digest('hex');
 }
 
 export async function importLogs(dataDirectory: string, paths: string[], options: ImportOptions): Promise<{ files: ImportedFile[]; problems: string[] }> {
   const problems: string[] = [];
   const candidates = await candidatesIn(paths, problems, options.pathBase);
   const canivores = await knownCanivores(dataDirectory);
-  const index = await loadIndex(dataDirectory);
+  const { index, writer } = await openIndexStore(dataDirectory);
   const staging = join(dataDirectory, 'index', 'importing');
   await fs.mkdir(staging, { recursive: true });
   const now = new Date();
@@ -251,6 +274,7 @@ export async function importLogs(dataDirectory: string, paths: string[], options
     // its path and contents looked at for a team.
     const staged: Staged[] = [];
     for (const [i, candidate] of candidates.entries()) {
+      if (options.signal?.aborted) break;
       progress.current = candidate.name;
       options.onProgress({ ...progress });
       const result: ImportedFile = {
@@ -264,16 +288,17 @@ export async function importLogs(dataDirectory: string, paths: string[], options
       };
       const part = join(staging, `${i}.part`);
       try {
-        await pipeline(await candidate.open(), createWriteStream(part));
+        const hash = await stage(await candidate.open(), part, options.signal);
         const fromPath = teamFromPath(candidate.pathText);
         const fromLog = fromPath === null && searchedExtensions.has(extensionOf(candidate.name)) ? await teamInFile(part) : null;
         if (fromPath !== null) Object.assign(result, { team: fromPath, teamFrom: 'path' });
         else if (fromLog !== null) Object.assign(result, { team: fromLog, teamFrom: 'log' });
-        staged.push({ candidate, result, part });
+        staged.push({ candidate, result, part, hash });
       } catch (error) {
+        if (options.signal?.aborted) break;
         Object.assign(result, { outcome: 'error', message: (error as Error).message });
       }
-      if (result.outcome === 'error') staged.push({ candidate, result, part: '' });
+      if (result.outcome === 'error') staged.push({ candidate, result, part: '', hash: '' });
       progress.filesDone += 1;
       progress.bytesDone += candidate.size;
       options.onProgress({ ...progress });
@@ -301,7 +326,7 @@ export async function importLogs(dataDirectory: string, paths: string[], options
     }
 
     // 3. Each to where it goes.
-    for (const { candidate, result, part } of staged) {
+    for (const { candidate, result, part, hash } of staged) {
       if (!part) {
         options.onFile?.(result);
         continue;
@@ -309,13 +334,22 @@ export async function importLogs(dataDirectory: string, paths: string[], options
       try {
         const source = sources[extensionOf(candidate.name)];
         const robot = `frc${result.team}`;
-        const localPath = logPathSegments(robot, recordedTime(candidate, now), source, candidate.name).join('/');
+        const localPath = options.replacing?.get(candidate.from) ??
+          logPathSegments(robot, recordedTime(candidate, now), source, candidate.name).join('/');
         const target = join(dataDirectory, ...localPath.split('/'));
         const size = (await fs.stat(part)).size;
         const there = await fs.stat(target).catch(() => null);
         result.localPath = localPath;
-        if (there && there.size === size) {
+        // The name and size alone don't say it's the same log.
+        const longer = there && there.size < size && (await digest(target)) === (await prefixDigest(part, there.size));
+        if (there && ((there.size === size && (await digest(target)) === hash) ||
+            (there.size > size && (await prefixDigest(target, size)) === hash))) {
           result.outcome = 'already-here';
+        } else if (longer) {
+          // What's here is the start of this one, every byte of it.
+          await publishFile(part, target, candidate.size);
+          result.grew = true;
+          result.message = 'Longer than the version that was here, which it replaced.';
         } else if (there) {
           result.outcome = 'conflict';
           result.message = 'A different file by this name is already there; left as it was.';
@@ -323,7 +357,7 @@ export async function importLogs(dataDirectory: string, paths: string[], options
           continue;
         } else {
           await fs.mkdir(dirname(target), { recursive: true });
-          await fs.rename(part, target);
+          await publishFile(part, target, candidate.size);
         }
         index.files[indexKey('import', candidate.from, localPath)] = {
           robot,
@@ -336,12 +370,13 @@ export async function importLogs(dataDirectory: string, paths: string[], options
           offloadedAt: new Date().toISOString(),
           match: parseLogName(candidate.name).match
         };
+        writer.changed();
       } catch (error) {
         Object.assign(result, { outcome: 'error', message: (error as Error).message });
       }
       options.onFile?.(result);
     }
-    await storeIndex(dataDirectory, index);
+    await writer.flush();
     return { files: staged.map((s) => s.result), problems };
   } finally {
     await fs.rm(staging, { recursive: true, force: true });

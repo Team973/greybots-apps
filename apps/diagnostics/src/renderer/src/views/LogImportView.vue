@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import '@material/web/button/filled-button';
 import '@material/web/button/outlined-button';
@@ -11,12 +11,14 @@ import TextInput from '@greybots/common/components/TextInput.vue';
 import type { ConnectionReport } from '@shared/ipc';
 import type { OffloadProgress, OffloadStatus } from '@shared/offload';
 import { robotAddresses } from '@shared/robot-address';
+import { controllerProfiles } from '@shared/robot-controller';
 import ImportedLogsCard from '@/components/ImportedLogsCard.vue';
 import ImportLogsCard from '@/components/ImportLogsCard.vue';
 import SaveStatus from '@/components/SaveStatus.vue';
 import UsbImportCard from '@/components/UsbImportCard.vue';
 import { formatBytes, formatTime, formatWhen } from '@/format';
 import { useSettingsDraft } from '@/settings-draft';
+import { useSyncStore } from '@/stores/sync-store';
 
 // Logs coming in: the robot (how to reach it, saved as it's changed,
 // whether it's there, and pulling its logs), files dropped or picked, USB
@@ -38,21 +40,24 @@ async function checkConnection() {
   }
 }
 
-// The main process does the downloading, and doesn't tell the window as it
-// goes; the window asks this often while the page is open, and more often
-// while a download runs, so its start shows straight away.
-const refreshMs = 1000;
-const runningRefreshMs = 250;
+// A SystemCore has no Turbo download. Before a login has said which
+// controller it is the button shows, and the main process checks.
+const turboOffered = computed(() => status.value?.controller !== 'systemcore');
+const connectedText = computed(() => {
+  const controller = status.value?.controller;
+  return `${controller ? `${controllerProfiles[controller].label} connected` : 'Connected'} at ${status.value?.robotHost}`;
+});
 
-const status = ref<OffloadStatus | null>(null);
+// The download, as the main process tells it.
+const sync = useSyncStore();
+const status = computed(() => sync.view?.robot);
 const startMessage = ref('');
-let timer: ReturnType<typeof setTimeout> | undefined;
 
 // What the download is doing before files come in.
 const stageText = computed(() => {
   const now = status.value;
   if (!now?.running) return '';
-  if (now.looking.length) return `Looking for the robot at ${now.looking.join(', ')}…`;
+  if (now.looking.length) return `Looking for the robot at ${now.looking.length === 1 ? now.looking[0] : `${now.looking.length} addresses`}…`;
   if (now.stage === 'connecting' && now.robotHost) return `Logging in to the robot at ${now.robotHost}…`;
   return '';
 });
@@ -63,7 +68,7 @@ function searchText(job: OffloadProgress): string {
 }
 
 // Download speed for each part, in bytes a second, from how far its byte
-// count moved between refreshes, smoothed so it doesn't jump about.
+// count moved between updates, smoothed so it doesn't jump about.
 const speeds = ref(new Map<string, number>());
 const lastSamples = new Map<string, { bytes: number; time: number }>();
 
@@ -91,28 +96,13 @@ function runSeconds(run: NonNullable<OffloadStatus['lastRun']>): number {
 const importedLogs = ref<InstanceType<typeof ImportedLogsCard> | null>(null);
 const reloadImported = () => importedLogs.value?.reload();
 
-async function refresh() {
-  const wasRunning = status.value?.running ?? false;
-  status.value = await window.diagnostics.getOffloadStatus();
-  if (wasRunning && !status.value.running) reloadImported();
-  measureSpeeds(status.value.jobs);
-}
-
-function schedule() {
-  timer = setTimeout(async () => {
-    await refresh().catch(() => {});
-    schedule();
-  }, status.value?.running ? runningRefreshMs : refreshMs);
-}
+watch(() => status.value?.jobs, (jobs) => measureSpeeds(jobs ?? []));
+watch(() => status.value?.running, (running, was) => { if (was && !running) reloadImported(); });
 
 async function offloadNow(turbo = false) {
   startMessage.value = '';
   errorsOpen.value = false;
-  const offload = window.diagnostics.startOffload(turbo);
-  // Shows the run as started straight away rather than at the next refresh.
-  await refresh();
-  startMessage.value = await offload;
-  await refresh();
+  startMessage.value = await window.diagnostics.startOffload(turbo);
 }
 
 // What went wrong with the last download, opened from its failed badge.
@@ -132,7 +122,6 @@ const turboBadges: Record<string, { text: string; kind: string }> = {
 const resumeMessage = ref('');
 async function resumeRobotCode() {
   resumeMessage.value = await window.diagnostics.resumeRobotCode();
-  await refresh();
 }
 
 // --- Clearing the logs just downloaded off the robot (#139) ---
@@ -152,17 +141,10 @@ async function clearNow() {
   if (!clearable || !clearSure.value) return;
   clearMessage.value = await window.diagnostics.clearRobotLogs(clearable.downloadedAt, clearable.files.length)
     .catch((error: Error) => error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
-  await refresh();
+  await sync.load();
   if (!clearMessage.value) clearOpen.value = false;
 }
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
-
-onMounted(async () => {
-  await refresh();
-  schedule();
-});
-
-onUnmounted(() => clearTimeout(timer));
 </script>
 
 <template>
@@ -170,7 +152,7 @@ onUnmounted(() => clearTimeout(timer));
     <div class="card-head">
       <h2>Robot</h2>
       <template v-if="status">
-        <span v-if="status.robotHost" id="robot-status" class="badge ok">Connected at {{ status.robotHost }}</span>
+        <span v-if="status.robotHost" id="robot-status" class="badge ok">{{ connectedText }}</span>
         <span v-else id="robot-status" class="badge idle">No robot</span>
       </template>
     </div>
@@ -270,7 +252,7 @@ onUnmounted(() => clearTimeout(timer));
         <md-filled-button id="offload-now" :disabled="status.running" @click="offloadNow()">
           {{ status.running ? 'Downloading…' : 'Download now' }}
         </md-filled-button>
-        <md-outlined-button id="offload-turbo" :disabled="status.running" :title="turboHelp" @click="offloadNow(true)">Turbo download</md-outlined-button>
+        <md-outlined-button v-if="turboOffered" id="offload-turbo" :disabled="status.running" :title="turboHelp" @click="offloadNow(true)">Turbo download</md-outlined-button>
         <span v-if="status.running && status.runStartedAt" id="offload-since" class="hint small" :title="formatTime(status.runStartedAt)">since {{ formatWhen(status.runStartedAt) }}</span>
         <span v-if="startMessage" class="error-text">{{ startMessage }}</span>
       </div>
@@ -309,7 +291,7 @@ onUnmounted(() => clearTimeout(timer));
       </p>
       <p class="hint">
         Only these logs, and only those it's safe to: the newest log in each folder, the newest Hoot session, anything changed in
-        the last 5 minutes and logs still named FRC_TBD_ stay, in case they're still being written.
+        the last 5 minutes and logs still named FRC_TBD_ or WPILIB_TBD_ stay, in case they're still being written.
       </p>
       <div class="card-actions">
         <md-outlined-button id="clear-robot-start" :disabled="status.clearing || !status.robotHost" @click="openClear">
