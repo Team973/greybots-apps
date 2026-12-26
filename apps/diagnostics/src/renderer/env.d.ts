@@ -11,6 +11,9 @@ declare global {
     diagnostics: DiagnosticsApi;
     onSyncState: (receive: (change: SyncChange) => void) => () => void;
     onShareRequest: (receive: () => void) => () => void;
+    onOpenRequest: (receive: () => void) => () => void;
+    // The settings were saved, by this window or anything else.
+    onSettingsChanged: (receive: () => void) => () => void;
     droppedFiles: { pathFor(file: File): string };
   }
 }

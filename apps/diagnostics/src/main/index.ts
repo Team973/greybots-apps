@@ -9,6 +9,7 @@ import { Publisher, stateChanged, publishTo } from './sync/publisher';
 import { incomingShare } from '@shared/share';
 import { createShare, resolveShare } from './share-service';
 import type { DiagnosticsApi } from '@shared/ipc';
+import type { OpenRequest } from '@shared/mcp';
 import { libraryKinds, type LibraryKind } from '@shared/library';
 import { newStarters, outdatedStarter, starterLibrary } from '@shared/starters';
 import { normalizeSettings, settingsErrors, type Settings } from '@shared/settings';
@@ -24,7 +25,8 @@ import { ioLog, ioLogFile, ioLogSince } from './io-log';
 import { deleteNote, saveNote } from './notes-store';
 import { addModel, listModels, readModelFile, removeModel } from './robot-models';
 import { cancelReports, deleteReport, exportReports, generateReport, importReports, listReports, loadReport, pipelineStatus, runPipelines } from './reports';
-import { loadSettings, storeSettings } from './settings-store';
+import { followMcp, mcpStatus } from './mcp/server';
+import { loadSettings, onSettings, storeSettings } from './settings-store';
 import {
   acceptCtreLicense,
   deleteLog,
@@ -197,6 +199,20 @@ function receiveShare(args: string[]) {
   mainWindow?.webContents.send('share-request');
 }
 
+// What an assistant wants shown, until the window's taken it.
+let pendingOpen: OpenRequest | null = null;
+function showRequested(request: OpenRequest) {
+  pendingOpen = request;
+  // It asks once it's loaded, if it isn't open yet.
+  if (!mainWindow) createWindow();
+  else mainWindow.webContents.send('open-request');
+  if (mainWindow?.isMinimized()) mainWindow.restore();
+  mainWindow?.focus();
+  // Links open from a browser or terminal, which has the focus on macOS.
+  app.focus({ steal: true });
+}
+const mcpControls = { syncView: async () => (await publisher.snapshot()).view, show: showRequested };
+
 // How the transfers of every kind are going, in one icon for the nav bar.
 function transferIndicator(): TransferIndicator {
   const library = libraryTransfers().map(batchIndicator);
@@ -239,6 +255,19 @@ const handlers: DiagnosticsApi = {
     pendingShare = null;
     return link;
   },
+  async takeOpenRequest() {
+    const request = pendingOpen;
+    pendingOpen = null;
+    return request;
+  },
+  async getMcpStatus() {
+    return mcpStatus((await loadSettings()).mcpServer);
+  },
+  async setMcpServer(on) {
+    await storeSettings({ ...(await loadSettings()), mcpServer: on === true });
+    await followMcp(on === true, mcpControls);
+    return mcpStatus(on === true);
+  },
   async getAppInfo() {
     return { version: app.getVersion(), platform: process.platform };
   },
@@ -246,10 +275,11 @@ const handlers: DiagnosticsApi = {
     return loadSettings();
   },
   async saveSettings(settings) {
-    // Accepting CTRE's licence is its own step (acceptCtreLicense), not
-    // something a Save from an older copy of the settings can undo.
+    // Accepting CTRE's licence is its own step (acceptCtreLicense), and so
+    // is the MCP server (setMcpServer): not something a Save from an older
+    // copy of the settings can change.
     const previous = await loadSettings();
-    const next = { ...normalizeSettings(settings), ctreLicenseAccepted: previous.ctreLicenseAccepted };
+    const next = { ...normalizeSettings(settings), ctreLicenseAccepted: previous.ctreLicenseAccepted, mcpServer: previous.mcpServer };
     const errors = settingsErrors(next);
     if (libraryBusy() && dataDirectory(next) !== dataDirectory(await loadSettings())) {
       errors.dataDirectory = 'Wait for the library operation to finish before changing directories.';
@@ -547,6 +577,8 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     // Before anything's looked for: it hears what's found.
     await startLibrary().catch((error) => console.error(error));
+    onSettings(() => mainWindow?.webContents.send('settings-changed'));
+    followMcp((await loadSettings()).mcpServer, mcpControls).catch((error) => console.error(error));
     watchForRobot();
     upgradeStarters().catch((error) => console.error(error));
     watchOwlet();
