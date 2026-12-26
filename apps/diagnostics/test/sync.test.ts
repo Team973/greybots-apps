@@ -152,6 +152,19 @@ test('logs moving between this computer, a stick and Drive', async (t) => {
     assert.ok(libraryFiles().every((f) => !f.waiting));
   });
 
+  await t.test('with no internet, logs already in Drive are not said to be waiting', async () => {
+    drive.onRequest = () => { throw new TypeError('fetch failed'); };
+    await libraryAction({ kind: 'refresh', store: 'drive' });
+    await sync.until(() => !!sync.state.stores.drive.error);
+    assert.match((await libraryState()).errors.drive!, /Couldn't reach Google Drive/);
+    assert.ok(libraryFiles().some((f) => f.copies.includes('drive')));
+    assert.ok(libraryFiles().every((f) => !f.copies.includes('drive') || (!f.waiting && !f.sync)));
+    drive.onRequest = () => {};
+    await libraryAction({ kind: 'refresh', store: 'drive' });
+    await idle();
+    assert.equal((await libraryState()).errors.drive, undefined);
+  });
+
   await t.test('stopping an upload stops it at once, and turns Push off', async () => {
     let reached = () => {};
     const uploading = new Promise<void>((resolve) => { reached = resolve; });

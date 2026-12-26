@@ -7,7 +7,7 @@ import { loadSettings, watchUploadWorkers } from '../settings-store';
 import { dispatch, sync, type Work } from '../sync/engine';
 import type { CopyTask, Task } from '../sync/planner';
 import { storeKey, type Copy, type SyncEvent } from '../sync/state';
-import { isFileFault, runBatch } from './batch';
+import { isFileFault, problemText, runBatch } from './batch';
 import { ChecksumError } from './files';
 import { forgetHash, pathOf } from './local-store';
 import { showTransfer } from './transfers';
@@ -72,7 +72,7 @@ export async function copyAll(store: Destination, direction: 'pull' | 'push', ta
 }
 
 function failed({ task, copy, shorter }: CopyJob, store: Destination, error: unknown): SyncEvent[] {
-  const [message, at] = [(error as Error).message, Date.now()];
+  const [message, at] = [problemText(error), Date.now()];
   if (error instanceof ChecksumError) for (const c of [copy, shorter]) if (c) forgetHash(c);
   if (!isFileFault(error)) return [{ type: 'failed', key: storeKey(store), message, retry: 'later', store, at }];
   const events: SyncEvent[] = [{ type: 'failed', key: task.key, message, retry: 'file', at }];

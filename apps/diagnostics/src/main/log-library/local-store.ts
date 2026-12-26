@@ -15,7 +15,7 @@ import { signalLogs } from '../signals-service';
 import { dispatch, sync, type Work } from '../sync/engine';
 import type { Task } from '../sync/planner';
 import { copyId, originOf, stampOf, type Copy, type CopyId } from '../sync/state';
-import { failureCode } from './batch';
+import { failureCode, problemText } from './batch';
 import { drive } from './google';
 import { Hashes, localPlace } from './hashes';
 import { isStartOf, type Version } from './versions';
@@ -53,7 +53,7 @@ export async function listStore(store: Source, read: () => Promise<Copy[]>) {
     const copies = await read();
     dispatch({ type: 'listed', store, generation, copies, at: Date.now() });
   } catch (error) {
-    dispatch({ type: 'listFailed', store, generation, message: (error as Error).message });
+    dispatch({ type: 'listFailed', store, generation, message: problemText(error) });
     if (sync.state.stores[store].generation === generation) {
       ioLog({ area: 'library', op: store + ' scan', outcome: 'fail', message: failureCode(error) });
     }

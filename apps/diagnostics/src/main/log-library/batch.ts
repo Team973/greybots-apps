@@ -28,6 +28,12 @@ export function failureCode(error: unknown) {
   }
   return 'Operation failed';
 }
+// What went wrong, for the window. Only Drive is reached over fetch, which
+// says no more than that it failed.
+export const problemText = (error: unknown) => {
+  const { name, message } = error as Error;
+  return message === 'fetch failed' || name === 'TimeoutError' ? "Couldn't reach Google Drive. Is this computer online?" : message;
+};
 // The next file may well be fine. Anything else (a full disk, a rate-limited
 // service) would fail for each of them.
 export const isFileFault = (error: unknown) =>
@@ -147,7 +153,7 @@ export async function runBatch<T extends { name: string; bytes: number }>(option
       } catch (e) {
         if (signal.aborted) return;
         p.failed++;
-        const failure = f.name + ' · ' + (e as Error).message;
+        const failure = f.name + ' · ' + problemText(e);
         if (p.errors.length < 5) p.errors.push(failure);
         else p.errors[4] = failure;
         log({

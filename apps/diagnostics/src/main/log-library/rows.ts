@@ -76,9 +76,11 @@ export function rowsOf(state: SyncState, plan: Plan, records = recordsOf(state))
       // waiting.
       if (!(row.copies.includes('local') && row.copies.includes(store))) sync[store] ??= how;
     }
+    // It's there already, whatever's holding up looking again.
+    const why = Object.fromEntries(Object.entries(waiting.get(row.key) ?? {}).filter(([store]) => !row.copies.includes(store as Source)));
     return {
       ...row,
-      ...(waiting.has(row.key) && { waiting: waiting.get(row.key) }),
+      ...(Object.keys(why).length && { waiting: why }),
       ...(Object.keys(sync).length && { sync })
     };
   });
