@@ -15,32 +15,38 @@ type Connection = {
   pull: boolean;
   push: boolean;
 };
-const path = () => join(app.getPath('userData'), 'drive-session.bin');
+// Where the sign-in is remembered.
+//
+// Windows encrypts it for this user (DPAPI), which never asks for anything.
+// On a Mac or Linux that would take the system's keyring, which can ask for a
+// password: again after each update, for an app that isn't signed. There it's
+// a file only this user can read. Any program run as this user could read it
+// too, and with it everything the account can open in Drive; see "Where the
+// sign-in is kept" in docs/log-library.md.
+const encrypted = process.platform === 'win32';
+const oldPath = () => join(app.getPath('userData'), 'drive-session.bin');
+export const sessionPath = () => (encrypted ? oldPath() : join(app.getPath('userData'), 'drive-session.json'));
 let session: Connection | undefined;
 let access = '',
   expires = 0;
-// Status polling must never probe the OS keychain. Report whether this
-// connection was actually saved or restored.
+// Whether this connection was actually saved or restored.
 let persistent = false;
 export const isGoogleSaved = () => persistent;
-const canRemember = () =>
-  safeStorage.isEncryptionAvailable() &&
-  (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text');
+const canRemember = () => !encrypted || safeStorage.isEncryptionAvailable();
 export const connection = () => session;
 
-// Reads the saved sign-in, if there is one: only once Drive's been turned on,
-// since the system may ask for a password.
+// Reads the saved sign-in, if there is one: only once Drive's been turned on.
 let restoring: Promise<void> | undefined;
 export const restoreGoogle = () => (restoring ??= restore().finally(() => { restoring = undefined; }));
 async function restore() {
   if (session) return;
   try {
-    const encrypted = await fs.readFile(path());
-    if (!encrypted.length || !canRemember()) return;
-    session = JSON.parse(safeStorage.decryptString(encrypted));
+    const saved = await fs.readFile(sessionPath());
+    if (!saved.length || !canRemember()) return;
+    session = JSON.parse(encrypted ? safeStorage.decryptString(saved) : saved.toString());
     persistent = true;
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw Error('Could not unlock Drive. Sign in again.');
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw Error('Could not read the saved Google sign-in. Sign in again.');
   }
 }
 export async function saveGoogle(next?: Connection) {
@@ -48,10 +54,15 @@ export async function saveGoogle(next?: Connection) {
   // memory-only connection stays that way when sync preferences change.
   const remember = !!next && (session ? persistent : canRemember());
   if (remember) {
-    const tmp = path() + '.part';
-    await fs.writeFile(tmp, safeStorage.encryptString(JSON.stringify(next)), { mode: 0o600 });
-    await publishFile(tmp, path());
-  } else await fs.rm(path(), { force: true });
+    const text = JSON.stringify(next);
+    const tmp = sessionPath() + '.part';
+    // One left by a crash would keep its own permissions.
+    await fs.rm(tmp, { force: true });
+    await fs.writeFile(tmp, encrypted ? safeStorage.encryptString(text) : text, { mode: 0o600, flag: 'wx' });
+    await publishFile(tmp, sessionPath());
+  } else await fs.rm(sessionPath(), { force: true });
+  // Left by a version that used the keyring here. Never read: that's what asks.
+  if (!encrypted) await fs.rm(oldPath(), { force: true });
   persistent = remember;
   session = next;
   if (!next) {

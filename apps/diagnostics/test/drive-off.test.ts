@@ -1,5 +1,6 @@
 // With Google Drive off, which it is until someone turns it on, its saved
-// sign-in is never read: that can make the system ask for a password.
+// sign-in is never read. On a Mac or Linux the system's keyring isn't used at
+// all: that can ask for a password.
 
 import { app, safeStorage } from 'electron';
 import assert from 'node:assert/strict';
@@ -7,17 +8,18 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { sessionPath } from '@main/log-library/google';
 import { libraryAction, libraryState } from '@main/log-library/service';
 import { loadSettings, storeSettings } from '@main/settings-store';
 import { sync } from '@main/sync/engine';
 import { defaultSettings, normalizeSettings } from '@shared/settings';
 import { FakeDrive } from './fake-drive';
 
-test('the keyring is only used once Drive is turned on, and that is remembered', async (t) => {
+test('the sign-in is only read once Drive is turned on, and that is remembered', async (t) => {
   const home = app.getPath('userData');
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   const data = join(home, 'data');
-  const session = join(home, 'drive-session.bin');
+  const session = sessionPath();
   await fs.mkdir(join(data, 'logs'), { recursive: true });
   // Signed in before, by a version that kept whether it's on in there.
   await fs.writeFile(session, JSON.stringify({
@@ -26,6 +28,8 @@ test('the keyring is only used once Drive is turned on, and that is remembered',
   }));
   await fs.writeFile(join(home, 'settings.json'), JSON.stringify({ dataDirectory: data, usbLibrary: false }));
 
+  // Windows encrypts it, without asking for anything.
+  const windows = process.platform === 'win32';
   const uses: string[] = [];
   const use = <T>(name: string, value: (arg: never) => T) => (arg: never) => { uses.push(name); return value(arg); };
   Object.assign(safeStorage, {
@@ -56,10 +60,11 @@ test('the keyring is only used once Drive is turned on, and that is remembered',
   await idle();
   const on = await libraryState();
   assert.deepEqual([on.options.drive, on.options.drivePull, on.options.drivePush, on.account], [true, true, true, 'someone']);
-  assert.ok(uses.includes('decrypt') && drive.requests.length > 0);
+  assert.ok(drive.requests.length > 0);
+  assert.equal(uses.includes('decrypt'), windows, String(uses));
   assert.equal(await savedOn(), true);
 
-  // And off again, without a word to the keyring.
+  // And off again, without a word to either.
   uses.length = 0;
   drive.requests = [];
   await libraryAction({ kind: 'option', key: 'drive', value: false });
