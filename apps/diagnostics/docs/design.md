@@ -133,9 +133,9 @@ The Log Import page shows how a download is going. It was called Offload, then D
 
 **Which controller.** The login that works says (`connectToRobot`, `readers.ts`; the logins and log folders are in `src/shared/robot-controller.ts`). At an address that could be either, the one that last worked there is tried first (remembered until the app closes), otherwise SystemCore then roboRIO. Only a login the robot refuses moves on to the next: one that times out or can't be reached fails there. A SystemCore asked for `lvuser` hangs up without an error, so a connection closed during login counts as refused. The page names the controller once a login has.
 
-**Logs that finish while it's connected** (`checkFinished` in `offload-service.ts`, `live-logs.ts`). Once a minute the robot's logs are listed, and those that have finished since are fetched. A log is still being written if it's the newest data log, or in the newest Hoot session, until it hasn't changed for 2 minutes; or if it's grown since the last look, whatever its time says (the robot's clock may not be set). Restarting the robot or its code starts new logs, which finishes the ones before. Fetching waits while the robot is enabled or on a field (its control word on NetworkTables, which a SystemCore publishes in its own format), or if that can't be read while robot code may be running; with no robot code running it goes ahead. A log already dealt with isn't fetched again until the robot reconnects, so one deleted here doesn't come straight back.
+**Logs that finish while it's connected** (`live-logs.ts`, and Log sync below). Once a minute the robot's logs are listed, and those that have finished since are fetched. A log is still being written if it's the newest data log, or in the newest Hoot session, until it hasn't changed for 2 minutes; or if it's grown since the last look, whatever its time says (the robot's clock may not be set). Restarting the robot or its code starts new logs, which finishes the ones before. Fetching waits while the robot is enabled or on a field (its control word on NetworkTables, which a SystemCore publishes in its own format), or if that can't be read while robot code may be running; with no robot code running it goes ahead. A log already dealt with isn't fetched again until the robot reconnects, so one deleted here doesn't come straight back.
 
-A log still being written is fetched, as it is then, only when the robot connects or someone asks. It's marked `live` in the index, and automatic pushes to Drive and USB leave it alone: each would be another, slightly longer, copy. The mark goes when the log finishes, or once the robot's been gone for a minute, since what's here is then the best there is. If the robot comes back with more of it, the longer version is fetched and pushed then. Logs that have come in or finished are pushed straight away if Drive Push is on, rather than at the library's next two-minute check.
+A log still being written is fetched, as it is then, only when the robot connects or someone asks. It's marked `live` in the index, and automatic pushes to Drive and USB leave it alone: each would be another, slightly longer, copy. The mark goes when the log finishes, or once the robot's been gone for a minute, since what's here is then the best there is. If the robot comes back with more of it, the longer version is fetched and pushed then. Logs that have come in or finished are pushed straight away if Push is on.
 
 **Starting straight away.** Downloading used to list every folder on the robot (one at a time), check every file against the data folder, and only then start pulling; a robot with a folder per Hoot session took a long time to start, with nothing on the page meanwhile. Now:
 
@@ -144,7 +144,7 @@ A log still being written is fetched, as it is then, only when the robot connect
 - Files already here are checked all at once rather than one after another.
 - Driver Station logs (on this computer) are pulled alongside the robot's, not after. Both share one index, as does everything else that changes it (`offload-index.ts` keeps the only copy and writes it in order), so nothing writes over another's entries.
 - The scan of the data folder for auto reports (which logs are new) runs while the robot is found, not before.
-- The page shows each stage: the addresses being tried, logging in, then for each part (the robot, Driver Station logs) the folders looked in, logs found and how many are new, while files are already being pulled. It asks for the status four times a second while a download runs.
+- The page shows each stage: the addresses being tried, logging in, then for each part (the robot, Driver Station logs) the folders looked in, logs found and how many are new, while files are already being pulled.
 
 **What is pulled.** Over SFTP with [ssh2](https://github.com/mscdex/ssh2), as `lvuser` (no password) on a roboRIO, or `systemcore` (password `systemcore`, WPILib's public default) on a SystemCore:
 
@@ -186,9 +186,61 @@ From team 973's SystemCore over USB in December 2026, a 36 MB Hoot log came at a
 
 **Resuming.** A file is downloaded to `<name>.part` and renamed when complete. The index notes each download in progress, so if the connection drops, the next run carries on from the end of the `.part` file, provided the file on the robot hasn't changed. A download that started less than a second before the app stopped may not be noted yet; it starts over.
 
+## Log sync
+
+Logs move between the robot, this computer, USB drives and Google Drive. One planner decides every automatic copy, and every one someone selects in Log Library (`src/main/sync/`). What the user is promised is in `docs/log-library.md`.
+
+```
+ stores and watchers --facts--> state --> planner --tasks--> a queue per device
+ what someone clicks --wants-->   |                                 |
+                                  |  <-----------results------------+
+                                  +--> window
+```
+
+- **State** (`state.ts`): what's wanted, and what's known of each store. Only `apply(state, event)` changes it, at once and with no I/O.
+- **Planner** (`planner.ts`): a pure function, `plan(state, now)`, run after every change. It gives the tasks to do, a reason for every log left waiting, and when to look again.
+- **Engine** (`engine.ts`): one queue each for the robot, USB, Drive and this computer, so a slow stick holds nothing else up. Copies between two devices go in the slower one's queue.
+- **Stores** (`log-library/local-store.ts`, `usb-store.ts`, `drive-store.ts`, and `offload-service.ts` for the robot): report what they hold, and do the copying.
+- **Publisher** (`publisher.ts`): sends the window what's changed, at most four times a second. Log Library, Log Import, Log Export and the nav bar never ask on a timer.
+
+Resuming after a replug, a restart or a failure needs no code of its own: what didn't get copied is still missing, so it's in the next plan.
+
+**Rules to keep when changing it:**
+
+1. Watchers and stores report facts. They never start work themselves.
+2. A store that hasn't been listed since it connected is unknown, not empty. Nothing is copied into it.
+3. A listing that couldn't be finished is reported as failed, never as a short list, or every log it missed looks deleted.
+4. Workers check again before they write. A plan can be out of date by the time its task starts.
+5. Every failure says when it may be tried again. There's no timer to slow a retry down, so one without a wait would spin.
+
+**What's copied.** For each log and each place it could go, the first line that applies wins:
+
+| # | When | Result |
+| --- | --- | --- |
+| 1 | That direction is off, and it wasn't selected | nothing |
+| 2 | Where it goes isn't connected | waits |
+| 3 | Either store hasn't been listed, or has changed since | list it, and wait |
+| 4 | It's there already, or a longer version is | nothing |
+| 5 | The source has a longer version too | nothing: that one goes |
+| 6 | Not hashed, or not compared with one of the same name | hash or compare it, and wait |
+| 7 | The robot's still writing it, and it wasn't selected | waits |
+| 8 | On the robot, which is enabled, on a field or can't be read | waits |
+| 9 | On the robot, and too old or not named yet | stays there |
+| 10 | From the robot and dealt with since it connected, or from USB and brought here before | nothing |
+| 11 | It failed, and it isn't time to try again | waits |
+| 12 | Otherwise | copy it |
+
+**The same log** means the same SHA-256. The robot's logs have none until they're fetched, so they're matched by path, size and time in the index. A matching name and size is only good enough to share a row in the table. The hashes are kept in `index/hashes.json`.
+
+**Failures.** One file's own fault (a mismatch, a different log in its place) is tried again when that file changes. A service, disk or drive failing stops everything to it for 30 seconds, then longer each time, up to 10 minutes. Selecting a log tries it straight away.
+
+**Not the planner's:** turbo downloads, clearing the robot, exporting to USB or a zip, and importing dropped files. Someone starts those, and automatic copies to and from the same device wait for them.
+
+**Tests:** `planner.test.ts` has each line of the table, and random states whose plans must run out. `sync.test.ts` runs the real services against temporary folders and a Drive in memory. `live-logs.test.ts` does the same for the robot. Never test with a real profile: it syncs as soon as it opens. Pass `--user-data-dir`, and set `dataDirectory` to a temporary folder. On a Mac, disk images (`hdiutil create -fs ExFAT`) stand in for USB drives.
+
 ## Importing logs
 
-Logs from anywhere (a teammate's laptop, a USB drive, a download) are filed into the archive on the Log Import page: dropped on it, or picked with **Choose files…** or **Choose a folder…** (`src/main/import/`). Data logs, Hoot logs and Driver Station logs are taken, loose, in folders (eight deep), or in zip files, which are read as they are (`zip.ts`: stored and deflated files, zip64 too). Each goes where an offload would have put it, `logs/frc<team>/<day>/<source>/`, by the same day rules, and is recorded in the index (`origin: 'import'`). A file already there at the same size is skipped; a different file of the same name is left alone and reported.
+Logs from anywhere (a teammate's laptop, a USB drive, a download) are filed into the archive on the Log Import page: dropped on it, or picked with **Choose files…** or **Choose a folder…** (`src/main/import/`). Data logs, Hoot logs and Driver Station logs are taken, loose, in folders (eight deep), or in zip files, which are read as they are (`zip.ts`: stored and deflated files, zip64 too). Each goes where an offload would have put it, `logs/frc<team>/<day>/<source>/`, by the same day rules, and is recorded in the index (`origin: 'import'`). A file already there with the same bytes is skipped, and so is a shorter version of it. A longer version replaces it, once every byte of the one here has been seen at its start. A different log of the same name is left alone and reported.
 
 **Which team.** A log rarely says outright, so, in order:
 
@@ -207,13 +259,13 @@ The USB cards are mostly status badges. On Log Import: the drives plugged in, an
 
 Log Export's **Zip an event** card saves one team's logs from an event in one zip file, to hand to a teammate or keep (`src/shared/event-zip.ts`, `src/main/event-zip-service.ts`, `src/main/export/zip-writer.ts`). It defaults to the default team (as Reports and Signals do) and its newest event, and the official field matches: practice, qualification and playoff. The team (or **All teams**), event, kinds of match, logs not from a match recorded on the event's days (from the first day one of its matches was recorded to the end of the last), and whether each log's Hoot and Driver Station logs go in can be changed. A save dialog picks where (Downloads, named `MTTD-frc973-logs.zip`). Files keep their place in the data folder below one folder named for the zip, so the zip imports back to the same team and day. The zip is written a file at a time, deflated as it's read (zlib, so the window stays responsive), Zip64 where sizes or places don't fit in 32 bits, into a `.part` file renamed once done; Cancel stops it and removes what was written. Progress shows while it's written, then **Saved** with its size and **Show in folder**.
 
-Log Export's **USB drives** card copies logs onto a drive, and Log Import's imports from one as soon as it's plugged in (`src/main/usb-service.ts`, `src/main/usb/`, `src/shared/usb.ts`).
+Log Export's **USB drives** card copies logs onto a drive, and Log Import's imports from one as soon as it's plugged in (`src/main/usb-service.ts`, `src/main/usb/`, `src/shared/usb.ts`, `src/main/log-library/usb-store.ts`).
 
 **Finding drives** (`usb/drives.ts`), every 3 seconds, with nothing extra installed. On Windows, the drive letters D: to Z: (but the system drive) are checked each time, which is cheap, and only when they change is Windows asked, once, through PowerShell, which of them are removable or on a USB disk. A USB SSD is a fixed disk to Windows, so the second question is needed. On macOS, the volumes in `/Volumes` but the startup disk; on Linux, what's mounted in `/media/<user>`, `/run/media/<user>` or `/media`.
 
 **Copying to a drive.** The logs are picked by event, kind of run (practice, qualification, playoff, or not a match) and how many days ago they were recorded, then copied with each session's Hoot and Driver Station logs into a `GreybotsDiagnostics-logs` folder on the drive (or in a folder picked). Below it they keep the data folder's layout, `logs/frc<team>/<day>/<source>/<file>`, so an import on another computer finds the team in the path and files each log where it was here. A file already on the drive at the same size is skipped, so copying again only adds what's new. Each file is written beside its place and renamed into it when whole, so a drive pulled out leaves no half logs, and keeps its last-changed time. The room needed is checked before anything's copied. Each file is copied by the system's own file copy (CopyFile on Windows, what Explorer uses): copying it ourselves crawled on a USB stick, which Windows writes to without caching. That copy runs in a process of its own (`workers/copy-files.ts`, an Electron utility process), so **Cancel** stops it part way through a file: the process is ended, the file's part is removed, and the files done stay, so copying again carries on. The system's copy doesn't say how far it's got, so within a file the progress is estimated at the speed so far, never past its end; the speed and time left shown are only ever measured from files done. Files are copied smallest first, so there's a speed to show within seconds.
 
-**Importing from a drive**, on unless turned off on that card (`usbAutoImport`). A drive seen for the first time, plugged in or in when the app starts, is looked in at its `GreybotsDiagnostics-logs` folder and its `logs` folder, where a roboRIO (and CTRE's signal logger) write to a USB stick. A drive with neither is left alone. Its log files go through the same import as Storage's, with the drive's root as where a team in the path is looked for from, and the fallback team is Settings'. Only logs not already here are imported: a log already in the data folder, however it got there (downloaded from the robot, imported, or copied to the drive from here), is skipped before anything's copied, by its file name and size (log names carry when they were recorded). Files imported from a drive, or skipped as already here, and files copied to a drive's root from here, are also remembered by their path on the drive and size (`index/usb-seen.json`), so the next look at a drive skips them without asking again, and a log deleted here isn't brought back by plugging the drive in. A file that failed isn't remembered, so it's tried again next time. A drive that turns up while an import or a copy to it is running is looked in once that's done. When it's done, the system shows a notification.
+**Importing from a drive**, on unless turned off on that card (`usbAutoImport`). A drive seen for the first time, plugged in or in when the app starts, is looked in at its `GreybotsDiagnostics-logs` folder and its `logs` folder, where a roboRIO (and CTRE's signal logger) write to a USB stick. A drive with neither is left alone. Its log files go through the same import as Storage's, with the drive's root as where a team in the path is looked for from, and the fallback team is Settings'. Only logs not already here are imported, however they got here (Log sync, above). One with the name or size of a log here is hashed to tell; the rest needn't be read twice. Files imported from a drive, or found to be here already, and files copied to a drive's root from here, are also remembered by their path on the drive and size (`index/usb-seen.json`), so a log deleted here isn't brought back by plugging the drive in. A file that couldn't be read isn't remembered, so it's tried again next time a drive is plugged in. Importing waits while someone's importing or copying to a drive by hand. When it's done, the system shows a notification.
 
 ssh2 has two optional native add-ons (faster ciphers and CPU detection). The build leaves them out (`electron.vite.config.ts`) and ssh2 uses its plain JavaScript code, so there's still nothing native to build for each system.
 
