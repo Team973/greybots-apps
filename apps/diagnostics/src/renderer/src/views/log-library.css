@@ -773,3 +773,15 @@
 #grey-library .gl-current-file {
   margin-top: 6px;
 }
+#grey-library #gl-panel label.gl-stay {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0 4px;
+  color: var(--text);
+}
+#grey-library #gl-panel label.gl-stay input {
+  flex: none;
+  width: auto;
+  margin: 0;
+}

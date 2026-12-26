@@ -288,7 +288,7 @@ export async function libraryAction(action: LibraryAction) {
         return await chooseFolder();
       case 'signIn':
         await switchDrive(true);
-        return await ask('Waiting for Google sign-in…', signIn);
+        return await ask('Waiting for Google sign-in…', (signal) => signIn(signal, action.stay === true));
       case 'signOut':
         // Off again too, as it was before anyone signed in.
         await switchDrive(false);

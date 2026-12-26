@@ -9,6 +9,7 @@ import { test } from 'node:test';
 
 import { data as kept } from '@main/log-library/local-store';
 import { sessionPath } from '@main/log-library/google';
+import { seal, unseal } from '@main/log-library/sealed';
 import { libraryAction, libraryFiles, libraryState } from '@main/log-library/service';
 import { usbChanged } from '@main/log-library/usb-store';
 import { loadSettings, storeSettings } from '@main/settings-store';
@@ -40,7 +41,7 @@ const idle = () => sync.until(() => sync.idle());
 const localChanged = () => dispatch({ type: 'changed', store: 'local' });
 const [a, b, c, d, e] = [1, 2, 3, 4, 5].map((n) => logName(n));
 const option = (key: 'drive' | 'drivePull' | 'drivePush' | 'usbPush' | 'usb', value: boolean) => libraryAction({ kind: 'option', key, value });
-const saved = async () => JSON.parse(await fs.readFile(sessionPath(), 'utf-8')) as { pull: boolean; push: boolean };
+const saved = async () => JSON.parse(await unseal(await fs.readFile(sessionPath()))) as { pull: boolean; push: boolean };
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test('logs moving between this computer, a stick and Drive', async (t) => {
@@ -48,10 +49,10 @@ test('logs moving between this computer, a stick and Drive', async (t) => {
   t.mock.method(globalThis, 'fetch', drive.fetch);
   Object.assign(safeStorage, { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'x', encryptString: (s: string) => Buffer.from(s), decryptString: (s: Buffer) => s.toString() });
   await fs.writeFile(join(home, 'settings.json'), JSON.stringify({ dataDirectory: data, teamNumber: 973, usbAutoImport: true, driveLibrary: true }));
-  await fs.writeFile(sessionPath(), JSON.stringify({
+  await fs.writeFile(sessionPath(), await seal(JSON.stringify({
     client: { client_id: 'x', client_secret: 'y' }, refresh: 'r', email: 'someone', directory: data, pull: true, push: true,
     folder: { id: 'root', name: 'Team', writable: true }
-  }));
+  })));
   await put(localPath(a), 'log a');
   await put(localPath(b), 'log b, cut');
   const driveLogs = drive.add('logs', null);

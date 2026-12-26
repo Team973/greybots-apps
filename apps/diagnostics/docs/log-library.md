@@ -58,7 +58,8 @@ After a disconnect, what's pushed is the log as last fetched. Press **Fetch agai
 
 ## Set up Google Drive
 
-1. In **Log Library**, turn on **Google Drive**, then choose **Sign in with Google** and finish in the browser on the same computer. Use your account in the team's Google Workspace: others can't sign in.
+1. In **Log Library**, turn on **Google Drive**, then choose **Sign in with Google** and finish in the browser on the same computer. Use a Google account that can open the team's logs folder: a regular Gmail account is fine. If Google says it hasn't verified the app, choose **Advanced**, then **Go to Greybots Diagnostics**.
+   Tick **Stay signed in on this computer** to skip this next time.
 2. Choose **Configure Google Drive destination**, paste the archive root folder's URL or ID, then **Check and use folder**.
 3. Turn on **Pull**, **Push** or both.
 
@@ -70,21 +71,23 @@ Sign in with the team's **logs-only account**, not your own. It's an ordinary ac
 
 ### Where the sign-in is kept
 
-Diagnostics saves a Google refresh token, so that Drive keeps syncing after a restart.
+Unless you tick **Stay signed in on this computer**, nowhere: it's gone when Diagnostics closes. Only the chosen folder and the Pull and Push switches are kept, in `drive-folder.json`, and signing in brings them back if that account can open the folder.
 
-- **Windows:** `drive-session.bin` in the app's data folder, encrypted for your Windows user with [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
-- **macOS and Linux:** `drive-session.json` in the app's data folder, **not encrypted**, with permissions that let only your user read it. Encrypting it would use the system's keyring, which can ask for a password, and on a Mac asks again after updates because the app isn't signed.
+If you tick it, Diagnostics saves a Google refresh token in its data folder, encrypted:
 
-Any program running as you, or anyone who gets the file from a backup, could use it. They could read everything that account can open in Drive, not only the logs, and change or delete the files Diagnostics uploaded with it. They couldn't reach Gmail, Calendar or the account's password. Google has no permission that covers only one folder, which is why shared laptops use an account that only has the logs.
+- **Windows:** `drive-session.bin`, encrypted for your Windows user with [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
+- **macOS and Linux:** `drive-session.enc`, encrypted with a random key made on that computer, `drive-session.key`. Only your user can read either file. The system's keyring would be stronger, but it can ask for a password, and on a Mac asks again after updates because the app isn't signed.
 
-**Sign out** deletes the file but doesn't tell Google, since that might sign out other laptops using the same account. If a laptop is lost, remove Diagnostics' access in the [Google account's settings](https://myaccount.google.com/connections), or have a Workspace admin do it.
+The key helps if the sign-in's file gets out by itself. It **doesn't** stop a program running as you, or anyone with a copy of the whole folder, such as a backup: they'd have the key too. They could read everything that account can open in Drive, not only the logs, and change or delete the files Diagnostics uploaded with it. They couldn't reach Gmail, Calendar or the account's password. Google has no permission that covers only one folder, which is why shared laptops use an account that only has the logs.
+
+**Sign out** deletes all of these but doesn't tell Google, since that might sign out other laptops using the same account. If a laptop is lost, remove Diagnostics' access in the [Google account's settings](https://myaccount.google.com/connections). A Workspace admin can also do it for the logs-only account.
 
 ## The team's Google client
 
 Released versions have the team's Google client built in, so nobody has to supply one. Someone who manages the team's Google Workspace sets it up once:
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), choose a project that belongs to the team's Workspace organization and enable the [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
-2. In **Google Auth Platform**, configure branding and a support email, and set the audience to **Internal**. Only accounts in the Workspace can then sign in, and Google [doesn't require verification](https://support.google.com/cloud/answer/15549945).
+2. In **Google Auth Platform**, configure branding and a support email, and set the audience to **External**, since most of the team uses regular Gmail accounts. Then choose **Publish app**, so its status is **In production**: while it's **Testing**, everyone is [signed out after 7 days](https://developers.google.com/identity/protocols/oauth2#expiration). Without Google's verification, people see a warning as they sign in, and only [100 accounts](https://support.google.com/cloud/answer/15549945) can ever use it.
 3. In **Data Access**, add `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/drive.file`. Read access covers the account's Drive, including existing team logs, though Diagnostics only scans the chosen folder. File access lets it create and rename its own uploads.
 4. In **Clients**, create an OAuth client of type **Desktop app** and download its JSON.
 5. In the GitHub repository's **Settings → Secrets and variables → Actions**, add a repository secret named `GOOGLE_DESKTOP_CLIENT` with the whole text of that JSON.
@@ -93,7 +96,7 @@ To sign in from a build made on your own computer, put the downloaded `client_se
 
 Google [doesn't treat a desktop app's client secret as a secret](https://developers.google.com/identity/protocols/oauth2#installed), since anyone can extract it from the app. The [sign-in](https://developers.google.com/identity/protocols/oauth2/native-app) is protected by PKCE and a temporary loopback listener. It's kept out of the public repository so that others don't build apps that use the team's name and quota.
 
-On a Mac or Linux, anyone signed in with an earlier version signs in and chooses the folder once more. On Windows they stay signed in with the client they used, until they sign out.
+On a Mac or Linux, anyone signed in with an earlier version signs in and chooses the folder once more. The old file is deleted once Drive is on. On Windows they stay signed in with the client they used, until they sign out.
 
 ## Transfer safety and limits
 
