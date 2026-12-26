@@ -7,7 +7,7 @@
 import { defaults, type Destination, type LibraryAction, type LibraryState, type LogEntry, type Source, type StoreOptions } from '@shared/log-library';
 import type { Settings } from '@shared/settings';
 import { ioLog } from '../io-log';
-import { listRobotLogs, offloadStatus } from '../offload-service';
+import { offloadStatus, robotPlanned, robotWorkers, watchSettings } from '../offload-service';
 import { loadSettings, onSettings, storeSettings } from '../settings-store';
 import { dataDirectory } from '../storage';
 import { dispatch, sync } from '../sync/engine';
@@ -272,7 +272,7 @@ export async function libraryAction(action: LibraryAction) {
 // --- Starting ---
 
 async function followSettings(settings: Settings) {
-  dispatch({ type: 'wanted', wanted: { offloadDays: settings.offloadDays } });
+  watchSettings(settings);
   const directory = dataDirectory(settings);
   if (directory !== data.directory) {
     forgetTransfers();
@@ -303,13 +303,11 @@ export function startLibrary(): Promise<void> {
       ...localWorkers,
       ...usbWorkers,
       ...driveWorkers,
-      'list|robot': async () => {
-        const { robotHost } = offloadStatus();
-        if (robotHost) await listRobotLogs(await loadSettings(), robotHost);
-      }
+      ...robotWorkers
     });
     sync.onPlan((events) => {
       usbPlanned(sync.current);
+      robotPlanned(sync.current);
       logWaiting();
       stateChanged('library');
       if (events.length) stateChanged('files');

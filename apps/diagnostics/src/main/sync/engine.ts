@@ -55,7 +55,7 @@ export class SyncEngine {
   private nextRequest = 1;
   private recent = new Map<string, number[]>();
 
-  constructor(private now: () => number = Date.now) {
+  constructor(private now: () => number = () => Date.now()) {
     this.state = initialState(now());
     this.current = plan(this.state, now());
   }

@@ -118,9 +118,10 @@ export function plan(state: SyncState, now: number): Plan {
     const facts = stores[store];
     if (!facts.here || (store === 'robot' && robot.downloading)) continue;
     const asked = facts.due || state.requests.some((r) => r.from === store || r.to === store);
-    const first = !facts.known && (listNeeded[store] || wanted.shown || asked) && !(store === 'robot' && robot.all);
+    const shown = wanted.shown && (store !== 'robot' || wanted.robot);
+    const first = !facts.known && (listNeeded[store] || shown || asked) && !(store === 'robot' && robot.all);
     const again = facts.listedAt === null || !listNeeded[store] ? Infinity : facts.listedAt + listEveryMs[store];
-    const failed = !!facts.error && (listNeeded[store] || wanted.shown);
+    const failed = !!facts.error && (listNeeded[store] || shown);
     if (!first && !failed && !facts.due && !facts.stale && now < again) {
       if (again !== Infinity) wake(again);
       continue;

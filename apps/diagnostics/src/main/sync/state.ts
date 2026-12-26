@@ -87,6 +87,8 @@ export interface Wanted {
   drivePush: boolean;
   // Only logs recorded in this many days come from the robot; 0 for all.
   offloadDays: number;
+  // The robot's logs are shown in the library.
+  robot: boolean;
   // The library's been opened: every log is hashed, to line up the copies
   // of each, and every store listed.
   shown: boolean;
@@ -158,7 +160,7 @@ export type SyncEvent =
 const absent = (): StoreFacts => ({ here: false, generation: 0, known: false, stale: false, again: false, listedAt: null, due: false, error: '', touched: null });
 
 export const initialState = (now: number): SyncState => ({
-  wanted: { robotPull: false, usbPull: false, usbPush: false, drivePull: false, drivePush: false, offloadDays: 0, shown: false },
+  wanted: { robotPull: false, usbPull: false, usbPush: false, drivePull: false, drivePush: false, offloadDays: 0, robot: true, shown: false },
   requests: [],
   stores: { local: absent(), usb: absent(), robot: absent(), drive: absent() },
   copies: new Map(),
@@ -296,7 +298,7 @@ export function apply(state: SyncState, event: SyncEvent): void {
       break;
     case 'refresh':
       state.failures.clear();
-      for (const store of Object.values(state.stores)) store.due = true;
+      for (const [name, store] of Object.entries(state.stores)) store.due = name !== 'robot' || state.wanted.robot;
       break;
     case 'reset':
       // Another data folder: none of what's known of this computer, or of

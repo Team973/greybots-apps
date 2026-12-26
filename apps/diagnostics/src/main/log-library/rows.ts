@@ -48,7 +48,7 @@ export function recordsOf(state: SyncState): Map<string, RecordFile> {
   for (const copy of byStore.usb) addFile(records, 'usb', copy.ref, entry(copy));
   // The robot's have no hash: by name and size, near enough to show.
   const alike = new Map([...records.values()].map((file) => [`${file.name}|${file.bytes}`, file]));
-  for (const copy of byStore.robot) {
+  for (const copy of state.wanted.robot ? byStore.robot : []) {
     const prior = alike.get(`${copy.name}|${copy.bytes}`);
     addFile(records, 'robot', copy.ref, { ...entry(copy), hash: prior?.robot === copy.robot ? prior.hash : undefined });
   }

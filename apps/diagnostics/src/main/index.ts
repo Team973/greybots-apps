@@ -17,7 +17,7 @@ import { checkConnection } from './connection-check';
 import { chooseImport, importStatus, runImport } from './import-service';
 import { earlierRuns, liveStatus } from './live-service';
 import { getLibraryItem, listLibrary, saveLibraryItem, storeLibraryItem } from './library-store';
-import { clearRobotLogs, offloadedFiles, offloadStatus, resumeTurbo, resumeTurboOnQuit, runOffload, watchForRobot, watchSettings } from './offload-service';
+import { clearRobotLogs, offloadedFiles, offloadStatus, resumeTurbo, resumeTurboOnQuit, runOffload, watchForRobot } from './offload-service';
 import { exportLogLine } from '@shared/io-log';
 import { libraryRequest, syncSettingsChanges } from './log-library/controls';
 import { ioLog, ioLogFile, ioLogSince } from './io-log';
@@ -257,7 +257,6 @@ const handlers: DiagnosticsApi = {
     if (Object.keys(errors).length > 0) return { settings: await loadSettings(), errors };
 
     await storeSettings(next);
-    watchSettings(next);
     stateChanged('library', true);
     for (const message of syncSettingsChanges(previous, next)) {
       ioLog({ area: 'library', op: 'UI setting saved', outcome: 'ok', message });
