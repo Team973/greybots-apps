@@ -53,11 +53,19 @@ export class LiveWatch {
       }
     }
     // One that's grown since the last look is too, whatever the times say:
-    // the robot's clock may not be set.
-    return new Set(logs.map((file) => file.path).filter((path) => {
-      const { since, grew } = this.seen.get(path)!;
-      return grew || (newest.has(path) && now - since < settledMs);
-    }));
+    // the robot's clock may not be set. But not if another data log or Hoot
+    // session has started since that look: it grew before the restart, and
+    // is finished.
+    const started = (file: FoundFile) => {
+      const extension = extname(file.name).toLowerCase();
+      const writtenWith = (other: FoundFile) => other.path === file.path ||
+        (extension === '.hoot' && posix.dirname(other.path) === posix.dirname(file.path));
+      return logs.some((other) => !before.has(other.path) && extname(other.name).toLowerCase() === extension && !writtenWith(other));
+    };
+    return new Set(logs.filter((file) => {
+      const { since, grew } = this.seen.get(file.path)!;
+      return (newest.has(file.path) && now - since < settledMs) || (grew && !started(file));
+    }).map((file) => file.path));
   }
 }
 
