@@ -212,6 +212,7 @@ Resuming after a replug, a restart or a failure needs no code of its own: what d
 3. A listing that couldn't be finished is reported as failed, never as a short list, or every log it missed looks deleted.
 4. Workers check again before they write. A plan can be out of date by the time its task starts.
 5. Every failure says when it may be tried again. There's no timer to slow a retry down, so one without a wait would spin.
+6. With Drive off (`driveLibrary` in the settings, and the default), nothing calls `safeStorage` for it: that's what makes the system ask for a keyring password. `drive-off.test.ts` checks.
 
 **What's copied.** For each log and each place it could go, the first line that applies wins:
 

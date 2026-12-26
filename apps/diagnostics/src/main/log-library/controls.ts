@@ -52,6 +52,7 @@ export function syncSettingsChanges(before: Settings, after: Settings): string[]
   for (const [key, label] of [
     ['robotLibrary', 'Robot'],
     ['usbLibrary', 'USB'],
+    ['driveLibrary', 'Drive'],
     ['autoOffload', 'Robot Pull'],
     ['usbAutoImport', 'USB Pull']
   ] as const) {

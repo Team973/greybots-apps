@@ -17,6 +17,9 @@ export interface Settings {
   driveUploadWorkers: number;
   robotLibrary: boolean;
   usbLibrary: boolean;
+  // Google Drive's on. Kept here rather than with the sign-in, which is
+  // encrypted: with Drive off, the system's keyring is never touched.
+  driveLibrary: boolean;
   teamNumber: number;
   addressMode: AddressMode;
   // An IP address or hostname. Only used in manual mode.
@@ -46,6 +49,7 @@ export const defaultSettings: Settings = {
   driveUploadWorkers: 1,
   robotLibrary: true,
   usbLibrary: true,
+  driveLibrary: false,
   teamNumber: 973,
   addressMode: 'team',
   manualAddress: '',
@@ -98,6 +102,7 @@ export function normalizeSettings(raw: unknown): Settings {
     driveUploadWorkers: driveWorkerCount(input.driveUploadWorkers),
     robotLibrary: input.robotLibrary !== false,
     usbLibrary: input.usbLibrary !== false,
+    driveLibrary: input.driveLibrary === true,
     teamNumber: typeof input.teamNumber === 'number' && Number.isFinite(input.teamNumber)
       ? Math.trunc(input.teamNumber)
       : defaultSettings.teamNumber,

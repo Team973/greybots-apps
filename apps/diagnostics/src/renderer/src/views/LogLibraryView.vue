@@ -272,6 +272,12 @@ async function flip(key: keyof StoreOptions, value: boolean) {
     delete clicked.value[key];
   }
 }
+// Drive needs a sign-in as well, so its settings open if there isn't one.
+async function toggleStore(id: Destination | 'robot') {
+  const value = !isOn(id);
+  await flip(id, value);
+  if (id === 'drive' && value && enabled('drive') && !state.value?.account) active.value = 'drive';
+}
 function option(key: keyof StoreOptions, value: boolean) {
   if (value && ['drivePull', 'drivePush'].includes(key)) {
     const target =
@@ -432,9 +438,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             role="switch"
             :aria-label="'Enable ' + s.name"
             :checked="enabled(s.id)"
-            @click.prevent="
-              s.id === 'drive' && !state.account ? (active = 'drive') : option(s.id, !enabled(s.id))
-            "
+            @click.prevent="toggleStore(s.id)"
         /></label>
         <div class="gl-directions">
           <span v-if="s.id === 'local'">Always on · This computer</span>
@@ -482,7 +486,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             >
           </template>
         </div>
-        <div v-if="enabled(s.id)" class="gl-status">
+        <div v-if="enabled(s.id) && (state.connected[s.id] || counts[s.id])" class="gl-status">
           <div v-if="counts[s.id]" class="gl-counts">
             <span v-if="counts[s.id].inSync">✓ {{ counts[s.id].inSync }} in sync</span>
             <span v-if="counts[s.id].pull">↓ {{ counts[s.id].pull }} pending pull</span>
@@ -560,7 +564,15 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             <div>Pull saves logs here. Push copies local logs to the chosen destination.</div>
             <button :disabled="busy" @click="changeDirectory">Configure local storage directory</button></template
           >
-          <template v-if="active === 'drive'">
+          <template v-if="active === 'drive' && !enabled('drive')">
+            <div><strong>Google Drive</strong><p>Off</p></div>
+            <div>
+              While Drive is off, Diagnostics doesn't read your saved Google sign-in or contact Google. Turning it on
+              may make your system ask to unlock its secure storage, if you've signed in before.
+            </div>
+            <button :disabled="busy" @click="toggleStore('drive')">Turn on Google Drive</button>
+          </template>
+          <template v-if="active === 'drive' && enabled('drive')">
             <div>
               <strong>{{ state.account || 'Google Drive' }}</strong>
               <p>{{ state.folder || 'No archive root selected' }}</p>
@@ -634,7 +646,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           <button data-close aria-label="Close settings" @click="active = undefined">×</button>
         </div>
         <form
-          v-if="active === 'drive' && editing && state.account"
+          v-if="active === 'drive' && enabled('drive') && editing && state.account"
           @submit.prevent="act({ kind: 'folder', value: folder })"
         >
           <label

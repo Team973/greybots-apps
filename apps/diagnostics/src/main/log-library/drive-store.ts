@@ -26,11 +26,19 @@ let scanning: ScanProgress | undefined;
 let lastScan = { root: '', folders: 0 };
 export const driveScan = () => scanning;
 
+// Whether Drive's turned on: until it is, nothing's known of the sign-in.
+let on = false;
+export const driveOn = () => on;
+export function turnDrive(value: boolean) {
+  on = value;
+  driveChanged();
+}
+
 // Reports whether there's a Drive folder to sync with, and which ways:
 // after anything about the connection changes.
 export function driveChanged() {
-  const session = connection();
-  const now = session?.enabled && session.folder ? session.email + '|' + session.folder.id : '';
+  const session = on ? connection() : undefined;
+  const now = session?.folder ? session.email + '|' + session.folder.id : '';
   const mine = !!now && session!.directory === data.directory;
   dispatch({ type: 'wanted', wanted: { drivePull: mine && session!.pull, drivePush: mine && session!.push } });
   if (now === connectedTo) return;

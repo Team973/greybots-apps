@@ -46,9 +46,9 @@ test('logs moving between this computer, a stick and Drive', async (t) => {
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   t.mock.method(globalThis, 'fetch', drive.fetch);
   Object.assign(safeStorage, { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'x', encryptString: (s: string) => Buffer.from(s), decryptString: (s: Buffer) => s.toString() });
-  await fs.writeFile(join(home, 'settings.json'), JSON.stringify({ dataDirectory: data, teamNumber: 973, usbAutoImport: true }));
+  await fs.writeFile(join(home, 'settings.json'), JSON.stringify({ dataDirectory: data, teamNumber: 973, usbAutoImport: true, driveLibrary: true }));
   await fs.writeFile(join(home, 'drive-session.bin'), JSON.stringify({
-    client: { client_id: 'x', client_secret: 'y' }, refresh: 'r', email: 'someone', enabled: true, directory: data, pull: true, push: true,
+    client: { client_id: 'x', client_secret: 'y' }, refresh: 'r', email: 'someone', directory: data, pull: true, push: true,
     folder: { id: 'root', name: 'Team', writable: true }
   }));
   await put(localPath(a), 'log a');

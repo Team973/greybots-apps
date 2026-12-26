@@ -16,7 +16,7 @@ import { copyId } from '../sync/state';
 import { onUsbLook } from '../usb-service';
 import { failureCode } from './batch';
 import { countWith, forgetCounts } from './copying';
-import { driveChanged, driveDoing, driveScan, driveWorkers } from './drive-store';
+import { driveChanged, driveDoing, driveOn, driveScan, driveWorkers, turnDrive } from './drive-store';
 import { connection, drive, isGoogleSaved, restoreGoogle, saveGoogle, signIn } from './google';
 import { data, localWorkers, openData } from './local-store';
 import { recordsOf, rowsOf } from './rows';
@@ -53,14 +53,14 @@ function busyText(): string {
 
 export async function libraryState(): Promise<LibraryState> {
   const settings = await loadSettings();
-  const session = connection();
+  const session = driveOn() ? connection() : undefined;
   const { stores, wanted } = sync.state;
   const options: StoreOptions = {
     ...defaults,
     robot: settings.robotLibrary,
     usb: settings.usbLibrary,
     usbPush: usbPushOn(),
-    drive: !!session?.enabled,
+    drive: driveOn(),
     drivePull: wanted.drivePull,
     drivePush: wanted.drivePush
   };
@@ -79,7 +79,7 @@ export async function libraryState(): Promise<LibraryState> {
   if (options.usb && !usbFolder() && usbChosen()) errors.usb = 'USB folder disconnected.';
   else if (options.usb && !stores.usb.here) errors.usb = 'No USB drive connected.';
   if (options.robot && !stores.robot.here) errors.robot = 'Robot disconnected.';
-  if (options.drive && !session?.folder) errors.drive ??= 'Configure a Drive folder.';
+  if (options.drive && !session?.folder) errors.drive ??= session ? 'Configure a Drive folder.' : 'Sign in with Google.';
   return {
     files: [],
     transfers: libraryTransfers(),
@@ -110,20 +110,19 @@ export function libraryBusy() {
 // --- What someone does ---
 
 // Off takes effect at once: a failed save can't leave a transfer going.
-async function setDrive(key: 'drive' | 'drivePull' | 'drivePush', value: boolean) {
-  const session = connection();
+async function setDrive(key: 'drivePull' | 'drivePush', value: boolean) {
+  const session = driveOn() ? connection() : undefined;
   if (!session) throw Error('Sign in first.');
-  if (key !== 'drive' && value && (!session.folder || (key === 'drivePush' && !session.folder.writable))) {
+  if (value && (!session.folder || (key === 'drivePush' && !session.folder.writable))) {
     throw Error('Check the Drive folder permissions.');
   }
-  const { drivePull, drivePush } = sync.state.wanted;
   const mine = session.directory === data.directory;
   const next = {
     ...session,
-    pull: session.enabled ? drivePull : mine && session.pull,
-    push: session.enabled ? drivePush : mine && session.push,
+    pull: mine && session.pull,
+    push: mine && session.push,
     directory: data.directory,
-    [key === 'drive' ? 'enabled' : key === 'drivePull' ? 'pull' : 'push']: value
+    [key === 'drivePull' ? 'pull' : 'push']: value
   };
   if (!value) {
     Object.assign(session, next);
@@ -135,6 +134,35 @@ async function setDrive(key: 'drive' | 'drivePull' | 'drivePush', value: boolean
     throw value ? error : Error('Drive setting changed for this session only. Could not save it for the next launch.');
   }
   driveChanged();
+}
+
+// Turns Drive on, which is what allows its saved sign-in to be read, or off.
+async function switchDrive(value: boolean) {
+  if (!value) turnDrive(false);
+  try {
+    await inTurn(async () => storeSettings({ ...(await loadSettings()), driveLibrary: value }));
+  } catch (error) {
+    throw value ? error : Error('Drive is off for this session only. Could not save it for the next launch.');
+  }
+  await followDrive(value);
+}
+// What was last asked for: a setting saved about something else changes
+// nothing here.
+let driveWanted = false;
+async function followDrive(value: boolean) {
+  if (value !== driveWanted) {
+    driveWanted = value;
+    driveError = '';
+    turnDrive(value);
+  }
+  if (!value || connection()) return;
+  try {
+    await restoreGoogle();
+  } catch (error) {
+    driveError = (error as Error).message;
+  }
+  driveChanged();
+  stateChanged('library', true);
 }
 
 // One change to what's saved at a time, in the order they're clicked.
@@ -151,6 +179,8 @@ async function setOption(key: keyof StoreOptions, value: boolean) {
     await inTurn(async () => storeSettings({ ...(await loadSettings()), [key + 'Library']: value }));
   } else if (key === 'usbPush') {
     await setUsbPush(value);
+  } else if (key === 'drive') {
+    await switchDrive(value);
   } else if (value) {
     await inTurn(() => setDrive(key, value));
   } else {
@@ -257,15 +287,18 @@ export async function libraryAction(action: LibraryAction) {
       case 'usbFolder':
         return await chooseFolder();
       case 'signIn':
+        await switchDrive(true);
         return await ask('Waiting for Google sign-in…', signIn);
       case 'signOut':
+        // Off again too, as it was before anyone signed in.
+        await switchDrive(false);
         return await ask('Signing out…', () => saveGoogle());
       case 'folder':
         return await ask('Checking the Drive folder…', async (signal) => {
           const session = connection();
           if (!session) throw Error('Sign in first.');
           const folder = await drive(signal).folder(action.value);
-          await saveGoogle({ ...session, folder, pull: false, push: false, enabled: true, directory: data.directory });
+          await saveGoogle({ ...session, folder, pull: false, push: false, directory: data.directory });
         });
     }
   } catch (error) {
@@ -286,6 +319,7 @@ async function followSettings(settings: Settings) {
     driveChanged();
   }
   await usbChanged();
+  await followDrive(settings.driveLibrary);
 }
 
 // Why logs are waiting, to the transfer log: how many for each reason, and
@@ -318,7 +352,7 @@ export function startLibrary(): Promise<void> {
       stateChanged('library');
       if (events.length) stateChanged('files');
     });
-    await Promise.all([loadUsbFolder(), restoreGoogle().catch((error: Error) => { driveError = error.message; })]);
+    await loadUsbFolder();
     await followSettings(await loadSettings());
     onSettings((settings) => void followSettings(settings).catch((error) => console.error(error)));
     onUsbLook((appeared, gone) => void usbChanged(appeared, gone).catch((error) => console.error(error)));

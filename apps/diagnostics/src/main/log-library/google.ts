@@ -10,7 +10,6 @@ type Connection = {
   refresh: string;
   email: string;
   folder?: Awaited<ReturnType<Drive['folder']>>;
-  enabled: boolean;
   directory?: string;
   pull: boolean;
   push: boolean;
@@ -28,7 +27,12 @@ const canRemember = () =>
   (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text');
 export const connection = () => session;
 
-export async function restoreGoogle() {
+// Reads the saved sign-in, if there is one: only once Drive's been turned on,
+// since the system may ask for a password.
+let restoring: Promise<void> | undefined;
+export const restoreGoogle = () => (restoring ??= restore().finally(() => { restoring = undefined; }));
+async function restore() {
+  if (session) return;
   try {
     const encrypted = await fs.readFile(path());
     if (!encrypted.length || !canRemember()) return;
@@ -69,7 +73,7 @@ export async function signIn(signal: AbortSignal) {
   if (!auth.refresh) throw Error('Google did not grant offline access. Try signing in again.');
   const email = await new Drive(async () => auth.access, signal).user();
   if (!email) throw Error('No Google account returned.');
-  await saveGoogle({ client, email, refresh: auth.refresh, enabled: true, pull: false, push: false });
+  await saveGoogle({ client, email, refresh: auth.refresh, pull: false, push: false });
   access = auth.access;
   expires = auth.expires;
 }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { goneMs, listEveryMs, pairKey, plan, refusedMs, retryAfterMs, type CopyTask, type Plan } from '@main/sync/planner';
-import { apply, copyId, initialState, originOf, stampOf, storeKey, type Copy, type SyncEvent, type SyncState, type Wanted } from '@main/sync/state';
+import { apply, copyId, initialState, originOf, stampOf, storeKey, type Copy, type SyncEvent, type Wanted } from '@main/sync/state';
 import { rowsOf } from '@main/log-library/rows';
 import { storeCounts, type Source } from '@shared/log-library';
 
