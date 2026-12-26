@@ -109,7 +109,7 @@ async function pull(tasks: Task[], work: Work) {
       const parts = shorter?.ref.split('/') ?? (copy.folders ? [...copy.folders, copy.name] : logPathSegments(copy.robot, day, kindOf(copy.name), copy.name));
       const path = await targetPath(data.directory, parts);
       update(0, 'download');
-      await receiveFile(path, await client.download(copy.ref), copy, work.signal, update, shorter);
+      await receiveFile(path, client.download(copy.ref), copy, work.signal, update, shorter);
       came = true;
       const ref = relative(data.directory, path).split(sep).join('/');
       if (shorter) grown.push(ref);

@@ -114,7 +114,7 @@ export class Drive {
       // Drive uses 308 for a chunk acknowledgement, even though fetch
       // normally interprets it as a redirect. Never follow it with credentials.
       redirect: init.method === 'PUT' ? 'manual' : 'error',
-      signal: AbortSignal.any([this.signal, AbortSignal.timeout(120000)])
+      signal: AbortSignal.any([this.signal, init.signal ?? AbortSignal.timeout(120000)])
     });
     if (!response.ok && !(init.method === 'PUT' && response.status === 308)) {
       const data = (await response.json().catch(() => null)) as {
@@ -211,12 +211,28 @@ export class Drive {
     this.index.listing = { root: folder.id, at: Date.now(), files };
     return files;
   }
-  async download(id: string) {
-    const response = await this.request(
-      api + 'files/' + encodeURIComponent(id) + '?alt=media&supportsAllDrives=true'
-    );
-    if (!response.body) throw Error('Empty Drive response.');
-    return response.body;
+  // A large log can take hours. Limit only the wait for headers or the next
+  // chunk, excluding time the consumer spends writing to disk.
+  async *download(id: string) {
+    const idle = new AbortController();
+    const expire = () => idle.abort(new DriveError('No data from Google Drive for 60 seconds.', 'Download stalled'));
+    let timer = setTimeout(expire, 60_000);
+    try {
+      const response = await this.request(
+        api + 'files/' + encodeURIComponent(id) + '?alt=media&supportsAllDrives=true',
+        { signal: idle.signal }
+      );
+      if (!response.body) throw Error('Empty Drive response.');
+      clearTimeout(timer);
+      timer = setTimeout(expire, 60_000);
+      for await (const chunk of response.body) {
+        clearTimeout(timer);
+        yield chunk;
+        timer = setTimeout(expire, 60_000);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
   }
   // Part of a file, to compare it with another without downloading it all.
   async range(id: string, start: number, length: number) {

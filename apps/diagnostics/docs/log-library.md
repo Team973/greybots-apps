@@ -69,6 +69,8 @@ Google Drive is off until you turn it on, and the app remembers which. While it'
 
 ## Transfer safety and limits
 
+Drive downloads can take as long as needed while data keeps arriving. If Drive sends no data for 60 seconds, Diagnostics stops the download. The next attempt starts from the beginning.
+
 Drive downloads and copies to USB stream into a temporary sibling ending in `.partial`, check byte count and SHA-256, sync the file, close it and rename it. Existing import, offload and export paths retain their `.part` convention. They also flush the staged file before rename. Diagnostics attempts to sync the containing directory where supported. Always eject removable drives safely. One pulled out during a copy can keep a leftover `.partial` file, which is ignored and safe to delete. A controller or filesystem may still lose cached writes on sudden removal.
 
 Drive uploads use [resumable sessions](https://developers.google.com/workspace/drive/api/guides/manage-uploads) with sequential chunks up to 8 MiB. The final name appears only after Drive reports the expected size and SHA-256. Failed verification or rename can leave a `.partial` object that the library ignores. Retry starts a new upload. Recovery of unfinished sessions after restarting the app is future work. Drive downloads require a SHA-256 checksum. Choose the **archive root** above `logs/`. A local file under `logs/frc973/2026-11-07/ctre-hoot/` goes into the same folders below that root. Diagnostics reuses existing folders, creates missing ones and restores safe paths under `logs/` on download. Older flat uploads stay in place and count as existing copies by checksum. For those files the app derives a local path from the available metadata.

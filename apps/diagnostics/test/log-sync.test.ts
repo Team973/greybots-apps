@@ -329,8 +329,46 @@ test('stopping a Drive batch interrupts the active PUT without publishing or sta
   assert.equal(progress.total, 2);
   assert.equal(progress.failed, 0);
   assert.equal(progress.completed, 0);
-  await assert.rejects(drive.download('another'), { name: 'AbortError' });
+  await assert.rejects(drive.download('another').next(), { name: 'AbortError' });
   assert.deepEqual(calls, ['POST', 'PUT']);
+});
+
+test('Drive allows steady downloads past two minutes and aborts a stalled body', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // Node's native AbortSignal.timeout bypasses the mocked clock.
+  t.mock.method(AbortSignal, 'timeout', () => { throw Error('Unexpected fixed download deadline'); });
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  let signal!: AbortSignal;
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    signal = init.signal!;
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        body = controller;
+        signal.addEventListener('abort', () => controller.error(signal.reason));
+        controller.enqueue(Buffer.from('a'));
+      }
+    }));
+  });
+  const drive = new Drive(async () => 'token', new AbortController().signal);
+  const download = drive.download('large');
+  await download.next();
+  for (let i = 0; i < 4; i++) {
+    const next = download.next();
+    t.mock.timers.tick(45_000);
+    body.enqueue(Buffer.from('b'));
+    assert.equal((await next).done, false);
+  }
+  body.close();
+  assert.equal((await download.next()).done, true);
+  t.mock.timers.tick(60_000);
+  assert.equal(signal.aborted, false);
+
+  const stalled = drive.download('stalled');
+  await stalled.next();
+  const next = stalled.next();
+  t.mock.timers.tick(60_000);
+  await assert.rejects(next, /No data from Google Drive/);
+  assert.equal(signal.aborted, true);
 });
 
 test('cancelling a download removes its staged bytes before any final name appears', async (t) => {
