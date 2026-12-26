@@ -128,3 +128,33 @@ test('Drive ranges ask for just those bytes, and refuse a whole file', async (t)
   status = 200;
   await assert.rejects(drive.range('id', 10, 5), /whole file/);
 });
+
+test('a shorter copy that is in use is replaced once it is free', async (t) => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'library-in-use-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const target = join(dir, name);
+  await fs.writeFile(target, partial);
+  // Being read, as when it's copied to a stick: Windows refuses by itself
+  // until it's closed. Elsewhere, refuse a few times for it.
+  const reading = await fs.open(target, 'r');
+  setTimeout(() => reading.close(), 200);
+  const rename = fs.rename;
+  let refusals = 3;
+  t.mock.method(fs, 'rename', async (from: string, to: string) => {
+    if (to === target && refusals-- > 0) throw Object.assign(Error('operation not permitted'), { code: 'EPERM' });
+    return rename(from, to);
+  });
+  const receive = (stop = signal) =>
+    receiveFile(target, Readable.from([finished]), { bytes: finished.length, hash: hash(finished) }, stop, undefined, { bytes: partial.length, hash: hash(partial) });
+  await receive();
+  assert.ok((await fs.readFile(target)).equals(finished));
+
+  // Stopping doesn't wait for it, and leaves what was there.
+  await fs.writeFile(target, partial);
+  refusals = Infinity;
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 100);
+  await assert.rejects(receive(stop.signal), { name: 'AbortError' });
+  assert.ok((await fs.readFile(target)).equals(partial));
+  assert.deepEqual(await fs.readdir(dir), [name]);
+});
