@@ -44,7 +44,7 @@ function busyText(): string {
   }
   for (const lane of ['drive', 'usb', 'local', 'robot'] as const) {
     const task = sync.doing(lane);
-    if (task?.kind === 'list') return (task.store === 'drive' && driveScan()) || 'Checking ' + storeNames[task.store] + ' logs…';
+    if (task?.kind === 'list') return 'Scanning ' + storeNames[task.store] + '…';
     if (task?.kind === 'hash') return 'Reading ' + (lane === 'usb' ? 'USB' : 'local') + ' logs…';
     if (task?.kind === 'compare') return 'Comparing versions…';
   }
@@ -67,9 +67,11 @@ export async function libraryState(): Promise<LibraryState> {
   const errors: LibraryState['errors'] = {};
   const checked: LibraryState['checked'] = {};
   const connected: LibraryState['connected'] = {};
+  const scanning: LibraryState['scanning'] = {};
   for (const store of ['local', 'usb', 'robot', 'drive'] as const) {
     const facts = stores[store];
     connected[store] = facts.here;
+    if (sync.state.running.has(`list|${store}`)) scanning[store] = (store === 'drive' && driveScan()) || {};
     if (facts.error) errors[store] = facts.error;
     if (facts.known && facts.listedAt !== null) checked[store] = new Date(facts.listedAt).toISOString();
   }
@@ -93,7 +95,8 @@ export async function libraryState(): Promise<LibraryState> {
     driveActivity: driveDoing(),
     errors,
     checked,
-    connected
+    connected,
+    scanning
   };
 }
 

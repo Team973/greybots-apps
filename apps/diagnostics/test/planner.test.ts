@@ -274,8 +274,8 @@ test('what was found out before a store went, or missed what changed meanwhile, 
 // hasn't been listed, and never loses the longest version of anything.
 test('the cards count each log once, and tell waiting from stuck', () => {
   const count = (world: World, store: Source) => {
-    const { stuck, why, ...counts } = storeCounts(rowsOf(world.state, world.plan()), store);
-    return { ...Object.fromEntries(Object.entries(counts).filter(([, n]) => n)), ...(stuck.length && { stuck: stuck.map((f) => f.name) }), ...(why.length && { why }) };
+    const { stuck, waiting, ...counts } = storeCounts(rowsOf(world.state, world.plan()), store);
+    return { ...Object.fromEntries(Object.entries(counts).filter(([, n]) => n)), ...(stuck.length && { stuck: stuck.map((f) => f.name) }), ...(waiting.length && { waiting: waiting.map((w) => `${w.names.length}: ${w.why}`) }) };
   };
   const logs = [copy('local', 'both'), copy('drive', 'both'), copy('local', 'here!', { name: 'here.hoot' }), copy('drive', 'there!!', { name: 'there.hoot' })];
   assert.deepEqual(count(new World(logs, {}), 'drive'), { inSync: 1, onlyHere: 1, onlyThere: 1 });
@@ -287,7 +287,7 @@ test('the cards count each log once, and tell waiting from stuck', () => {
   assert.deepEqual(count(world, 'drive'), { inSync: 1, pull: 1, push: 1 });
   // Drive refusing is only a wait. A different log in its place isn't.
   world.do({ type: 'failed', key, message: 'Try later', retry: 'later', store: 'drive', at: t0 });
-  assert.deepEqual(count(world, 'drive'), { inSync: 1, pull: 1, push: 1, why: ["Didn't copy: Try later"] });
+  assert.deepEqual(count(world, 'drive'), { inSync: 1, pull: 1, push: 1, waiting: ["1: Didn't copy: Try later"] });
   world.do({ type: 'failed', key, message: 'Another is there', retry: 'file', at: t0 });
   assert.deepEqual(count(world, 'drive'), { inSync: 1, pull: 1, stuck: ['here.hoot'] });
   // Rescanning another store doesn't try it again; rescanning this one does.
@@ -308,7 +308,7 @@ test('the cards count each log once, and tell waiting from stuck', () => {
   const now = copy('robot', 'now', { ref: '/now', name: 'FRC_20261225_110000.wpilog' });
   const robot = new World([old, now], only('robotPull'), ['local', 'robot']);
   robot.do({ type: 'wanted', wanted: { offloadDays: 7 } }, { type: 'writing', paths: new Set(['/now']) });
-  assert.deepEqual(count(robot, 'robot'), { pull: 1, left: 1, why: ['The robot is still writing it.'] });
+  assert.deepEqual(count(robot, 'robot'), { pull: 1, left: 1, waiting: ['1: Still being recorded by the robot. Copied once the log is finished.'] });
 });
 
 test('carrying out plans always finishes, and never guesses or loses a log', () => {

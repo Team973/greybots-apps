@@ -15,7 +15,7 @@ export function heldText({ to, reason, message }: Held): string | undefined {
     case 'disconnected':
       return to === 'usb' ? 'Goes to USB when the chosen folder is plugged in.' : 'Goes to Google Drive once it\'s connected.';
     case 'live':
-      return 'The robot is still writing it.';
+      return 'Still being recorded by the robot. Copied once the log is finished.';
     case 'downloading':
       return 'Waiting for the download from the robot to finish.';
     case 'robot':

@@ -77,9 +77,18 @@ test('logs moving between this computer, a stick and Drive', async (t) => {
     assert.deepEqual([errors.local, errors.usb, errors.drive, busy], [undefined, undefined, undefined, '']);
     // Looked at again, there's nothing to do.
     drive.requests = [];
+    // It says how far it's got: the second time, of as many folders as before.
+    const scans: string[] = [];
+    drive.onRequest = async () => {
+      const { scanning, busy } = await libraryState();
+      scans.push(`${scanning.drive?.folder}/${scanning.drive?.folders} ${busy}`);
+    };
     await libraryAction({ kind: 'refresh' });
     await idle();
     assert.ok(drive.requests.every((r) => r === 'GET /drive/v3/files'), String(drive.requests));
+    drive.onRequest = () => {};
+    assert.deepEqual(scans, drive.requests.map((_, i, all) => `${i + 1}/${all.length} Scanning Drive…`));
+    assert.equal((await libraryState()).scanning.drive, undefined);
   });
 
   await t.test('one deleted here comes back from Drive, but not from a stick', async () => {
@@ -179,7 +188,7 @@ test('logs moving between this computer, a stick and Drive', async (t) => {
     await idle();
     const row = () => libraryFiles().find((x) => x.name === f)!;
     assert.deepEqual(row().copies, ['local']);
-    assert.ok(row().live && /still writing/.test(row().waiting!.usb!));
+    assert.ok(row().live && /recorded by the robot/.test(row().waiting!.usb!));
     await libraryAction({ kind: 'transfer', store: 'usb', direction: 'push', keys: [row().key] });
     assert.deepEqual([...row().copies].sort(), ['local', 'usb']);
     dispatch({ type: 'live', logs: new Map() });

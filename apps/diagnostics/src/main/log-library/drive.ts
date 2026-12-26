@@ -164,14 +164,14 @@ export class Drive {
       driveId: data.driveId
     };
   }
-  async list(folder: Awaited<ReturnType<Drive['folder']>>, onScan?: (folders: number, files: number) => void) {
+  async list(folder: Awaited<ReturnType<Drive['folder']>>, onScan?: (scan: { folder: number; folders: number; logs: number }) => void) {
     this.index.listing = undefined;
     this.index.children.clear();
     const files: (DriveItem & { folders?: string[] })[] = [];
     const pending = new Map<string, string[]>([[folder.id, []]]);
     let scanned = 0;
     for (const [id, parts] of pending) {
-      onScan?.(++scanned, files.length);
+      onScan?.({ folder: ++scanned, folders: pending.size, logs: files.length });
       let pageToken = '';
       do {
         const query = new URLSearchParams({

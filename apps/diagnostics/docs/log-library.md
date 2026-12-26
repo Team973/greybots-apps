@@ -24,6 +24,8 @@ Each card compares its store with this computer, counting each log once:
 - **Left on the robot**: older than the days set in Log Import, or never named.
 - **Need attention**: these won't copy by themselves. Click it to see each log and why. The usual reason is a different log with the same name, which happens when the robot's clock wasn't set. Both are kept where they are.
 
+While a store is being scanned, its card says so. Google Drive is read a folder at a time, so its card shows which folder it's on. The first scan finds folders as it goes, so that total can grow.
+
 **Last scanned** can be a while ago on USB without being out of date: it's scanned when it's plugged in or something on it changes.
 
 ## Different lengths of the same log

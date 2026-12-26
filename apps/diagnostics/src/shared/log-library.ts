@@ -57,18 +57,21 @@ export interface StoreCounts {
   onlyHere: number;
   onlyThere: number;
   stuck: LogEntry[];
-  // Why what's pending is waiting.
-  why: string[];
+  // Why some of what's pending is waiting, and which.
+  waiting: { why: string; names: string[] }[];
 }
 export function storeCounts(files: LogEntry[], store: Source): StoreCounts {
-  const counts: StoreCounts = { inSync: 0, pull: 0, push: 0, checking: 0, left: 0, onlyHere: 0, onlyThere: 0, stuck: [], why: [] };
+  const counts: StoreCounts = { inSync: 0, pull: 0, push: 0, checking: 0, left: 0, onlyHere: 0, onlyThere: 0, stuck: [], waiting: [] };
   for (const file of files) {
     const sync = file.sync?.[store];
     const [here, there] = [file.copies.includes('local'), file.copies.includes(store)];
     if (sync?.status === 'stuck') counts.stuck.push(file);
     else if (sync) {
       counts[sync.status] += 1;
-      if (sync.why && sync.status !== 'left' && !counts.why.includes(sync.why)) counts.why.push(sync.why);
+      if (!sync.why || sync.status === 'left') continue;
+      const same = counts.waiting.find((w) => w.why === sync.why);
+      if (same) same.names.push(file.name);
+      else counts.waiting.push({ why: sync.why, names: [file.name] });
     } else if (here && there) counts.inSync += 1;
     else if (here) counts.onlyHere += 1;
     else if (there) counts.onlyThere += 1;
@@ -130,6 +133,14 @@ export interface LibraryState {
   errors: Partial<Record<Source, string>>;
   checked: Partial<Record<Source, string>>;
   connected: Partial<Record<Source, boolean>>;
+  // Being listed now.
+  scanning: Partial<Record<Source, ScanProgress>>;
+}
+// How far a scan's got, for a store that's read a folder at a time.
+export interface ScanProgress {
+  folder?: number;
+  folders?: number;
+  logs?: number;
 }
 export type LibraryAction =
   | { kind: 'signIn' | 'signOut' | 'usbFolder' | 'open' }

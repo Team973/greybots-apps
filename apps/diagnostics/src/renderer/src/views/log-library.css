@@ -556,6 +556,19 @@
   font-size: 12px;
   color: var(--orange);
 }
+#grey-library .gl-waiting-name {
+  display: block;
+  overflow-wrap: anywhere;
+}
+#grey-library .gl-scanning {
+  flex: 1;
+}
+#grey-library .gl-scanning progress {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  accent-color: var(--orange);
+}
 #grey-library .gl-stuck {
   font-size: 12px;
   font-weight: 600;

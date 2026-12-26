@@ -3,6 +3,7 @@
 import { relative, sep } from 'node:path';
 
 import { parseLogName } from '@shared/offload';
+import type { ScanProgress } from '@shared/log-library';
 import { logPathSegments, type LogSource } from '@shared/storage-layout';
 import { ioLog } from '../io-log';
 import { afterNewLogs, logIdsNow } from '../reports';
@@ -19,7 +20,10 @@ import { data, listStore, pathOf, teamFolder, written } from './local-store';
 
 let index = new DriveIndex();
 let connectedTo = '';
-let scanning = '';
+let scanning: ScanProgress | undefined;
+// How many folders the last scan found, and in which: more are found as it
+// goes, so this is the better guess at how many there'll be.
+let lastScan = { root: '', folders: 0 };
 export const driveScan = () => scanning;
 
 // Reports whether there's a Drive folder to sync with, and which ways:
@@ -41,12 +45,15 @@ async function readDrive({ signal }: Work): Promise<Copy[]> {
   if (!folder) throw Error('Configure a Drive folder.');
   const fallback = teamFolder(await loadSettings());
   const started = Date.now();
+  let found = 0;
   ioLog({ area: 'library', op: 'drive scan started', outcome: 'ok' });
   try {
-    const files = await drive(signal, index).list(folder, (folders, count) => {
-      scanning = 'Checking Drive · folder ' + folders + ' · ' + count + ' logs found';
+    const files = await drive(signal, index).list(folder, (scan) => {
+      found = scan.folders;
+      scanning = { ...scan, folders: lastScan.root === folder.id ? Math.max(lastScan.folders, found) : found };
       stateChanged('library');
     });
+    lastScan = { root: folder.id, folders: found };
     ioLog({ area: 'library', op: 'drive scan', outcome: 'ok', ms: Date.now() - started, message: files.length + ' logs found' });
     return files.map((f) => {
       const robot = f.folders?.[1]?.match(/^frc\d+$/i)?.[0] ?? f.appProperties?.robot;
@@ -58,7 +65,7 @@ async function readDrive({ signal }: Work): Promise<Copy[]> {
       };
     });
   } finally {
-    scanning = '';
+    scanning = undefined;
   }
 }
 

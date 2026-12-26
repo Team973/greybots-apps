@@ -87,7 +87,7 @@ function summary(id: Source) {
         ? 'Not connected'
         : state.value.errors[id]
           ? "Couldn't be checked"
-          : 'Checking…'
+          : 'Scanning…'
       : countFiles(files.length) + ' · ' + sum(files);
 }
 // How each store that's been checked compares with this computer.
@@ -102,9 +102,11 @@ const stuck = computed(() => (active.value && counts.value[active.value]?.stuck)
 // A log only on USB or Drive was coming here; one that's here was going.
 const stuckRoute = (f: LogEntry, name: string) =>
   f.copies.includes('local') ? 'To ' + name : 'From ' + name + ' to this computer';
-const cardNote = (id: Source) => {
-  if (id === 'robot' && robotSync.value?.running) return 'Downloading…';
-  return counts.value[id]?.why.join(' ') ?? '';
+// A transfer's last result is only of use while its store's on.
+const transfers = computed(() => (state.value?.transfers ?? []).filter((p) => enabled(p.store) || p.status === 'running'));
+const scanText = (id: Source) => {
+  const { folder, folders, logs } = state.value!.scanning[id] ?? {};
+  return folder ? `Scanning folder ${folder} of ${folders} · ${logs} ${logs === 1 ? 'log' : 'logs'} found` : 'Scanning…';
 };
 const scannedAt = (iso: string) => {
   const at = new Date(iso);
@@ -504,13 +506,32 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
               ⚠ {{ counts[s.id].stuck.length }} {{ counts[s.id].stuck.length === 1 ? 'needs' : 'need' }} attention
             </button>
           </div>
-          <small v-if="cardNote(s.id)">{{ cardNote(s.id) }}</small>
+          <small v-if="s.id === 'robot' && robotSync?.running">Downloading…</small>
+          <small v-for="w in counts[s.id]?.waiting" :key="w.why" :title="w.names.join('\n')">
+            {{ w.names.length }} waiting: {{ w.why }}
+            <span v-for="name in w.names.slice(0, 2)" :key="name" class="gl-waiting-name">{{ name }}</span>
+            <span v-if="w.names.length > 2">and {{ w.names.length - 2 }} more</span>
+          </small>
           <div v-if="state.connected[s.id]" class="gl-scanned">
-            <small v-if="state.checked[s.id]" :title="new Date(state.checked[s.id]!).toLocaleString()"
+            <small v-if="state.scanning[s.id]" class="gl-scanning" role="status"
+              >{{ scanText(s.id) }}
+              <progress
+                v-if="state.scanning[s.id]!.folder"
+                :value="state.scanning[s.id]!.folder! - 1"
+                :max="state.scanning[s.id]!.folders"
+                :aria-label="'Scanning ' + s.name"
+              ></progress>
+            </small>
+            <small v-else-if="state.checked[s.id]" :title="new Date(state.checked[s.id]!).toLocaleString()"
               >Last scanned {{ scannedAt(state.checked[s.id]!) }}</small
             >
-            <button :disabled="rescanning.has(s.id)" :aria-label="'Rescan ' + s.name" @click="rescan(s.id)">
-              {{ rescanning.has(s.id) ? 'Scanning…' : '↻ Rescan' }}
+            <button
+              v-if="!state.scanning[s.id]"
+              :disabled="rescanning.has(s.id)"
+              :aria-label="'Rescan ' + s.name"
+              @click="rescan(s.id)"
+            >
+              {{ rescanning.has(s.id) ? 'Waiting to scan…' : '↻ Rescan' }}
             </button>
           </div>
         </div>
@@ -644,7 +665,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           </button>
         </div>
       </div>
-      <div v-if="state.busy || state.transfers.length || robotPull || robotSync?.waiting" class="gl-progress">
+      <div v-if="state.busy || transfers.length || robotPull || robotSync?.waiting" class="gl-progress">
         <div class="gl-progress-heading">
           <strong role="status">{{ state.busy || (robotSync?.running ? 'Fetching from the robot' : 'Recent transfers') }}</strong>
           <button @click="router.push('/debug?area=library')">View transfer log</button>
@@ -670,7 +691,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             <div v-for="(message, index) in robotPull.errors" :key="index">{{ message }}</div>
           </details>
         </article>
-        <article v-for="p in state.transfers" :key="p.store + p.direction">
+        <article v-for="p in transfers" :key="p.store + p.direction">
           <strong
             >{{ transferIcons[batchIndicator(p)] }} {{ p.store === 'drive' ? 'Drive' : 'USB' }} {{ p.direction }} ·
             {{ p.automatic ? 'Automatic' : 'Manual' }} ·
@@ -712,7 +733,6 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           <div>
             {{ p.completed }} of {{ p.total }} transferred · {{ p.skipped }} already present ·
             {{ p.failed }} failed
-            <span v-if="p.held"> · {{ p.held }} still being written</span>
             <span v-if="p.unavailable"> · {{ p.unavailable }} unavailable at source</span>
             <span v-if="p.status === 'stopped' || p.status === 'cancelled'">
               · {{ p.total - p.completed - p.failed }} remaining</span
