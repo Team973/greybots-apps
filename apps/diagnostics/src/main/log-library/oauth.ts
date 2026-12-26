@@ -6,6 +6,7 @@ export interface DesktopClient {
   client_secret: string;
 }
 
+// Reads the JSON the Google Cloud console gives for a Desktop app client.
 export function desktopClient(json: string): DesktopClient {
   let installed;
   try {
@@ -19,7 +20,7 @@ export function desktopClient(json: string): DesktopClient {
     typeof installed.client_secret !== 'string' ||
     !installed.client_secret
   )
-    throw Error('Choose a Google OAuth Desktop app JSON file.');
+    throw Error("That isn't a Google OAuth Desktop app client's JSON.");
   // Endpoints from an imported file are never trusted.
   return { client_id: installed.client_id, client_secret: installed.client_secret };
 }

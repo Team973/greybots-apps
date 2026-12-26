@@ -56,16 +56,29 @@ The log the robot is writing now is marked **Still being written**, with when it
 
 After a disconnect, what's pushed is the log as last fetched. Press **Fetch again** (or **Download now** on Log Import) before unplugging to include everything up to then. Otherwise the rest is fetched and pushed the next time the robot connects. You can also select the log and push it at any time.
 
-## Set up a Google Desktop OAuth client
+## Set up Google Drive
 
-1. In the [Google Cloud console](https://console.cloud.google.com/), choose a team-controlled project and enable the [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
-2. In **Google Auth Platform**, configure branding, support email and audience. For an external app in testing, add the Google accounts that will try Diagnostics as test users. Each account needs access to the team folder.
-3. In **Data Access**, configure `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/drive.file`. Read access covers the account's Drive, including existing team logs. Diagnostics scans the selected folder and its subfolders. The app uses file access to create and rename its uploads. Review Google's [restricted scope requirements](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) before broader distribution.
-4. In **Clients**, create an OAuth client of type **Desktop app**. Download the JSON and keep it outside the repository. Never paste it into chat or attach it to a PR.
-5. In **Log Library → Google Drive → Sign in with Google**, choose that JSON and finish consent in the browser on the same computer. The [desktop flow](https://developers.google.com/identity/protocols/oauth2/native-app) uses PKCE and a temporary loopback listener. No hosted callback is needed.
-6. Choose **Configure Google Drive destination**, paste the archive root folder URL or ID, then **Check and use folder**. Start with an empty test folder. Push one small log, check its final name in Drive, and pull it into a second test data directory. Verify the bytes before using the team archive. Check shared drive permissions separately.
+1. In **Log Library**, turn on **Google Drive**, then choose **Sign in with Google** and finish in the browser on the same computer. Use your account in the team's Google Workspace: others can't sign in.
+2. Choose **Configure Google Drive destination**, paste the archive root folder's URL or ID, then **Check and use folder**.
+3. Turn on **Pull**, **Push** or both.
 
 Google Drive is off until you turn it on, and the app remembers which. While it's off, Diagnostics never reads the saved sign-in, touches the system's keyring for Drive or contacts Google, so nobody is asked for a keyring password unless they use Drive. Whether it's on is kept in the ordinary settings file, not with the encrypted sign-in. Signing out turns it off. The main process uses [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) to remember the client, refresh token, account, folder and choices. Without secure storage, including Linux's basic text backend, the connection lasts only until exit. **Sign out** forgets the local connection. To revoke the app's grant, remove access in your Google account. If authorization expires, sign out and repeat sign-in.
+
+## The team's Google client
+
+Released versions have the team's Google client built in, so nobody has to supply one. Someone who manages the team's Google Workspace sets it up once:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), choose a project that belongs to the team's Workspace organization and enable the [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
+2. In **Google Auth Platform**, configure branding and a support email, and set the audience to **Internal**. Only accounts in the Workspace can then sign in, and Google [doesn't require verification](https://support.google.com/cloud/answer/15549945).
+3. In **Data Access**, add `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/drive.file`. Read access covers the account's Drive, including existing team logs, though Diagnostics only scans the chosen folder. File access lets it create and rename its own uploads.
+4. In **Clients**, create an OAuth client of type **Desktop app** and download its JSON.
+5. In the GitHub repository's **Settings → Secrets and variables → Actions**, add a repository secret named `GOOGLE_DESKTOP_CLIENT` with the whole text of that JSON.
+
+To sign in from a build made on your own computer, put the downloaded `client_secret….json` in `apps/diagnostics` before building. Git ignores it. Without a client the app still builds, but **Sign in with Google** says it can't.
+
+Google [doesn't treat a desktop app's client secret as a secret](https://developers.google.com/identity/protocols/oauth2#installed), since anyone can extract it from the app. The [sign-in](https://developers.google.com/identity/protocols/oauth2/native-app) is protected by PKCE and a temporary loopback listener. It's kept out of the public repository so that others don't build apps that use the team's name and quota.
+
+Someone who signed in with their own client JSON in an earlier version stays signed in with it. Signing out and in again moves them to the team's.
 
 ## Transfer safety and limits
 

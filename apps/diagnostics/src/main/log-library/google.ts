@@ -1,11 +1,12 @@
-import { app, dialog, safeStorage, shell } from 'electron';
+import { app, safeStorage, shell } from 'electron';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { authorize, desktopClient, token, type DesktopClient } from './oauth';
+import { authorize, token, type DesktopClient } from './oauth';
 import { Drive, type DriveIndex } from './drive';
 import { publishFile } from '../staged-file';
 
 type Connection = {
+  // The one it signed in with, which its refresh token only works for.
   client: DesktopClient;
   refresh: string;
   email: string;
@@ -59,15 +60,10 @@ export async function saveGoogle(next?: Connection) {
   }
 }
 export async function signIn(signal: AbortSignal) {
-  const choice = await dialog.showOpenDialog({
-    title: 'Google Desktop OAuth client JSON',
-    properties: ['openFile'],
-    filters: [{ name: 'Desktop OAuth client', extensions: ['json'] }]
-  });
-  if (choice.canceled) return;
-  const path = choice.filePaths[0];
-  if ((await fs.stat(path)).size > 65536) throw Error('Choose a Google OAuth Desktop app JSON file.');
-  const client = desktopClient(await fs.readFile(path, 'utf8'));
+  // Built in (electron.vite.config.ts). Not a secret: Google expects a desktop
+  // app to carry its client, and PKCE protects the sign-in.
+  const client = __GOOGLE_CLIENT__;
+  if (!client) throw Error("This build of Diagnostics can't sign in to Google. Install a released version.");
   const auth = await authorize(client, (url) => shell.openExternal(url), signal);
   signal.throwIfAborted();
   if (!auth.refresh) throw Error('Google did not grant offline access. Try signing in again.');

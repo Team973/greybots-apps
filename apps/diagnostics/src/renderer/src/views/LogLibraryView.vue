@@ -597,8 +597,8 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
               reads older flat archives. <strong v-if="state.folder && !state.writable">Read only</strong>
             </div>
             <div v-else>
-              Choose a Desktop OAuth client JSON and sign in through your browser. Your system may ask to unlock
-              secure storage to remember your sign-in. Google grants read access across Drive and write access to
+              Sign in through your browser with your team Google account. Your system may ask to unlock secure
+              storage to remember your sign-in. Google grants read access across Drive and write access to
               app files. Only the chosen folder is scanned.
             </div>
             <div class="gl-actions">

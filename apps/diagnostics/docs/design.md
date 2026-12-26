@@ -2,7 +2,7 @@
 
 The robot diagnostics app ([tracking issue #104](https://github.com/Team973/greybots-apps/issues/104)). It runs on the pit laptop next to Preflight, talks to the robot directly, and keeps what it pulls off the robot on that computer. This document records the decisions made when it was scaffolded ([#102](https://github.com/Team973/greybots-apps/issues/102)).
 
-See [Log Library and Google Drive setup](log-library.md) for log locations, sync controls, and the desktop OAuth client.
+See [Log Library and Google Drive setup](log-library.md) for log locations, sync controls, and the team's Google client.
 
 ## Why it isn't part of Preflight
 
