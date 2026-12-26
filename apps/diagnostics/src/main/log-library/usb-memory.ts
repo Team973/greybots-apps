@@ -21,7 +21,8 @@ export interface UsbMemory {
 
 const markerName = '.greybots-diagnostics-usb.json';
 
-async function readId(folder: string): Promise<string> {
+// A folder's ID, or '' if it has none.
+export async function readId(folder: string): Promise<string> {
   try {
     const marker = join(folder, markerName);
     if (!(await fs.lstat(marker)).isFile()) return '';

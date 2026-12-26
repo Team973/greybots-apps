@@ -44,10 +44,7 @@ async function readAt(path: string, start: number, length: number) {
   }
 }
 
-// What's been found, by the two files' contents, so it never goes stale.
-const compared = new Map<string, boolean>();
-
-async function isStartOf(shorter: RecordFile, longer: RecordFile, readers: VersionReaders, signal: AbortSignal) {
+async function isStartOf(shorter: RecordFile, longer: RecordFile, readers: VersionReaders, signal: AbortSignal, compared: Map<string, boolean>) {
   const key = shorter.hash + '|' + longer.hash;
   const known = compared.get(key);
   if (known !== undefined) return known;
@@ -78,8 +75,14 @@ async function isStartOf(shorter: RecordFile, longer: RecordFile, readers: Versi
 
 // Marks each copy that's only the start of a longer one with the longest it's
 // the start of (`longer`). One that can't be compared now is left as a log
-// of its own, and tried again next time.
-export async function findVersions(records: Map<string, RecordFile>, readers: VersionReaders, signal: AbortSignal) {
+// of its own, and tried again next time. `compared` is what's been found
+// before, by the two files' contents, so it never goes stale (hashes.ts).
+export async function findVersions(
+  records: Map<string, RecordFile>,
+  readers: VersionReaders,
+  signal: AbortSignal,
+  compared = new Map<string, boolean>()
+) {
   const byName = new Map<string, RecordFile[]>();
   for (const file of records.values()) {
     delete file.longer;
@@ -94,7 +97,7 @@ export async function findVersions(records: Map<string, RecordFile>, readers: Ve
       for (const longer of files.slice(0, i)) {
         if (longer.bytes === shorter.bytes) continue;
         signal.throwIfAborted();
-        const same = await isStartOf(shorter, longer, readers, signal).catch(() => false);
+        const same = await isStartOf(shorter, longer, readers, signal, compared).catch(() => false);
         signal.throwIfAborted();
         if (same) {
           shorter.longer = longer.key;

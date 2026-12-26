@@ -1,7 +1,7 @@
 import { DriveError } from './batch';
 import { open } from 'node:fs/promises';
 import { safeSegment } from '@shared/storage-layout';
-import { LogFileError } from './files';
+import { ChecksumError, LogFileError } from './files';
 import { logPattern } from '@shared/log-library';
 
 const api = 'https://www.googleapis.com/drive/v3/';
@@ -264,7 +264,7 @@ export class Drive {
         this.signal.throwIfAborted();
         const length = Math.min(chunk.length, bytes - offset);
         const { bytesRead } = await file.read(chunk, 0, length, offset);
-        if (bytesRead !== length) throw new LogFileError('Source file changed.');
+        if (bytesRead !== length) throw new ChecksumError('Source file changed.');
         const end = offset + length;
         progress?.(offset, 'upload chunk');
         const response = await this.request(url, {
@@ -282,7 +282,7 @@ export class Drive {
         }
         const uploaded = (await response.json()) as DriveItem;
         if (end !== bytes || Number(uploaded.size) !== bytes || uploaded.sha256Checksum !== hash || !uploaded.id)
-          throw new LogFileError('Drive verification failed. Upload kept as .partial.');
+          throw new ChecksumError('Drive verification failed. Upload kept as .partial.');
         progress?.(bytes, 'publish upload');
         // Rename only this newly created object. Never modify earlier team files.
         await this.request(

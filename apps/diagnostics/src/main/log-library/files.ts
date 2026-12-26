@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { logPattern, type LogEntry, type Source } from '@shared/log-library';
 import { publishFile } from '../staged-file';
 
 export class LogFileError extends Error {}
+// A file isn't what its hash says it is: the hash may be out of date.
+export class ChecksumError extends LogFileError {}
 
 export interface RecordFile extends LogEntry {
   local?: string;
@@ -45,17 +47,6 @@ export function checkName(name: string) {
   )
     throw new LogFileError('Unsupported log filename.');
 }
-const hashes = new Map<string, { stamp: string; hash: string }>();
-export async function fileDetails(path: string, signal: AbortSignal) {
-  const stat = await fs.lstat(path);
-  if (!stat.isFile()) throw Error('Expected a regular file.');
-  const stamp = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join('/');
-  const cached = hashes.get(path);
-  const hash = cached?.stamp === stamp ? cached.hash : await digest(path, signal);
-  if (hashes.size > 20000) hashes.clear();
-  hashes.set(path, { stamp, hash });
-  return { name: basename(path), bytes: stat.size, hash, recorded: stat.mtime.toISOString() };
-}
 
 // Never traverse links in a removable drive's destination tree.
 export async function targetPath(root: string, segments: string[]) {
@@ -91,13 +82,13 @@ export async function receiveFile(
     for await (const chunk of source) {
       if (replaces && size < replaces.bytes) start.update(chunk.subarray(0, replaces.bytes - size));
       size += chunk.length;
-      if (size > file.bytes) throw new LogFileError('File grew during transfer.');
+      if (size > file.bytes) throw new ChecksumError('File grew during transfer.');
       hash.update(chunk);
       yield chunk;
       progress?.(size);
     }
     if (size !== file.bytes || hash.digest('hex') !== file.hash)
-      throw new LogFileError('Incomplete file or checksum mismatch.');
+      throw new ChecksumError('Incomplete file or checksum mismatch.');
   }
   // Opened first: a stream opens its file later, which could be after a
   // failure had already cleaned up.
@@ -107,10 +98,10 @@ export async function receiveFile(
     signal.throwIfAborted();
     if (replaces) {
       if (size <= replaces.bytes || start.digest('hex') !== replaces.hash)
-        throw new LogFileError('A different log by this name is already here. Both were kept.');
+        throw new ChecksumError('A different log by this name is already here. Both were kept.');
       // It may have been pulled again from the robot meanwhile.
       if ((await digest(target, signal).catch(() => '')) !== replaces.hash)
-        throw new LogFileError('The shorter copy changed during the transfer. Refresh the library.');
+        throw new ChecksumError('The shorter copy changed during the transfer. Refresh the library.');
       await publishFile(tmp, target, file.bytes).catch((e: NodeJS.ErrnoException) => {
         // Windows won't replace a file that's open.
         if (['EPERM', 'EBUSY', 'EACCES'].includes(e.code ?? ''))

@@ -12,4 +12,6 @@ export const shell = {};
 export const dialog = {};
 export const safeStorage = {};
 export const nativeImage = {};
+export const utilityProcess = {};
 export class BrowserWindow {}
+export class Notification {}

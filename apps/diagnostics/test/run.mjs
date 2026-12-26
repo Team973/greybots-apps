@@ -12,11 +12,13 @@ import { join, resolve } from 'node:path';
 
 const here = import.meta.dirname;
 const src = resolve(here, '../src');
-// Vite's `?nodeWorker` imports: no test starts one.
+// Vite's `?nodeWorker` and `?modulePath` imports: no test starts one.
 const workers = {
   name: 'workers',
   setup({ onResolve, onLoad }) {
     onResolve({ filter: /\?nodeWorker$/ }, ({ path }) => ({ path, namespace: 'worker' }));
+    onResolve({ filter: /\?modulePath$/ }, ({ path }) => ({ path, namespace: 'module-path' }));
+    onLoad({ filter: /.*/, namespace: 'module-path' }, () => ({ contents: "export default '';" }));
     onLoad({ filter: /.*/, namespace: 'worker' }, () => ({ contents: "export default () => { throw new Error('No workers in tests.'); };" }));
   }
 };

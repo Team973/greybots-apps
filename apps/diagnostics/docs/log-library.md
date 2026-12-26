@@ -2,7 +2,7 @@
 
 Open **Log Library** in Greybots Diagnostics. Click a store name to open its settings. Use **Matches** to select a session or **Files** to select individual logs. Select a local log to open it in Signals. Refresh the inventory after connecting a device.
 
-The check mark means a copy was found. A dash means the last scan did not find a copy. A question mark means the location could not be checked. The robot uses an approximate match by name and size to avoid downloading files over the robot network. Local, USB and Drive copies with identical SHA-256 hashes share a row. The first inventory reads each local and USB log, so it can take time on a large archive.
+The check mark means a copy was found. A dash means the last scan did not find a copy. A question mark means the location could not be checked. The robot uses an approximate match by name and size to avoid downloading files over the robot network. Local, USB and Drive copies with identical SHA-256 hashes share a row. The first inventory reads each local and USB log, so it can take time on a large archive. After that only new and changed logs are read, even after a restart: their hashes are kept in `index/hashes.json` (`src/main/log-library/hashes.ts`). For USB that needs a folder chosen in the library. Logs on other drives are read again each launch.
 
 ## Stores
 

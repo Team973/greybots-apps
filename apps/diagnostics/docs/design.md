@@ -106,7 +106,7 @@ Everything the app pulls off the robot or works out is kept under one data folde
 - **`library/`** holds saved views, report templates and auto reports (`<kind>` is `view`, `template` or `pipeline`), one file each, shared with the team when signed in (see Reports).
 - **`reports/`** holds reports made from logs, each with the data it shows, so it reads the same later.
 - **`models/`** holds robot models for the 3D robot plot, one folder each, as AdvantageScope keeps them (see Other plots).
-- **`index/`** records what has been offloaded and what each file belongs to: `index/offloaded.json` (see Log offload).
+- **`index/`** records what has been offloaded and what each file belongs to: `index/offloaded.json` (see Log offload). `index/hashes.json` remembers each log's SHA-256 for the Log Library, and can be deleted: the logs are read again.
 
 Which event, match, or test run a log belongs to is recorded in the index, not in its path. That is often only known after the file is pulled (from FMS data inside the log, or from timestamps), and a path that had to change afterwards would mean moving files that are meant to stay put.
 

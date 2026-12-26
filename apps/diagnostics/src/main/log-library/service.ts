@@ -20,21 +20,22 @@ import { onUsbDrives, usbStatus } from '../usb-service';
 import { LocalReader } from '../offload/readers';
 import { importExtensions } from '../import/importer';
 import {
+  ChecksumError,
   LogFileError,
   addFile,
   checkName,
-  fileDetails,
   receiveFile,
   targetPath,
   type RecordFile
 } from './files';
+import { Hashes, localPlace, usbPlace } from './hashes';
 import { ioLog } from '../io-log';
 import { afterNewLogs, logIdsNow } from '../reports';
 import { findVersions, publicEntries } from './versions';
 import { failureCode, runBatch } from './batch';
 import { DriveIndex, type Drive } from './drive';
 import { connection, drive, isGoogleSaved, restoreGoogle, saveGoogle, signIn } from './google';
-import { findFolder, insideDrive, loadUsbMemory, markFolder, saveUsbMemory, type UsbMemory } from './usb-memory';
+import { findFolder, insideDrive, loadUsbMemory, markFolder, readId, saveUsbMemory, type UsbMemory } from './usb-memory';
 
 const state: LibraryState = {
   files: [],
@@ -62,6 +63,8 @@ let needsLocalRefresh = false;
 let logsCame = false;
 let rootConfig = '';
 let records = new Map<string, RecordFile>();
+// Of the data folder last scanned.
+let hashes: Hashes | undefined;
 // The chosen USB folder while it's plugged in: the only one written to. Found
 // again by its ID after that (usb-memory.ts), never by its path alone.
 let volume: { path: string; dev: number; ino: number } | undefined;
@@ -174,10 +177,18 @@ async function selectUSB(allowed = () => true) {
   }
 }
 
+// Without them the logs are only read again, so nothing else stops for it.
+const saveHashes = async () =>
+  hashes?.save().catch((e) => ioLog({ area: 'library', op: 'save hashes', outcome: 'fail', message: failureCode(e) }));
+
 async function inventory(signal: AbortSignal, remote: boolean, client: Drive, reason: string) {
   logsCame = false;
   usbMoved = false;
   const settings = await loadSettings();
+  const directory = dataDirectory(settings);
+  if (hashes?.directory !== directory) hashes = await Hashes.load(directory);
+  const known = hashes;
+  known.startScan();
   const files = new Map<string, RecordFile>();
   // Build the replacement off-screen so the table and filters don't
   // disappear and reappear once per store.
@@ -206,7 +217,7 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive, re
       for (const path of filesOfLogs([session])) {
         signal.throwIfAborted();
         seen.add(path);
-        const entry = await fileDetails(join(state.directory, path), signal);
+        const entry = await known.details(join(directory, path), localPlace, path, signal);
         addFile(files, 'local', path, {
           ...entry,
           session: session.id,
@@ -216,14 +227,16 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive, re
       }
     }
     // Signals omits standalone event files and disconnected Driver Station logs.
-    await new LocalReader().walk(join(state.directory, 'logs'), ['.dslog', '.dsevents'], 10, async (found) => {
+    await new LocalReader().walk(join(directory, 'logs'), ['.dslog', '.dsevents'], 10, async (found) => {
       for (const f of found) {
-        const path = relative(state.directory, f.path).split(sep).join('/');
+        const path = relative(directory, f.path).split(sep).join('/');
         if (seen.has(path)) continue;
         const robot = path.split('/').find((s) => /^frc\d+$/i.test(s)) || fallback;
-        addFile(files, 'local', path, { ...(await fileDetails(f.path, signal)), robot });
+        addFile(files, 'local', path, { ...(await known.details(f.path, localPlace, path, signal)), robot });
       }
     });
+    // Not if the folder's gone, on a disk that isn't connected, say.
+    if (await fs.lstat(join(directory, 'logs')).catch(() => null)) known.scanned(localPlace);
   });
   if (state.options.usb)
     await scan('usb', async () => {
@@ -231,20 +244,22 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive, re
       if (!roots.length) throw Error('No USB drive connected.');
       const reader = new LocalReader();
       for (const root of roots) {
+        const id = await readId(root);
+        const place = id ? usbPlace(id) : null;
         for (const name of usbImportFolders) {
           const path = join(root, name);
           if (!(await fs.lstat(path).catch(() => null))?.isDirectory()) continue;
           await reader.walk(path, importExtensions, 8, async (found) => {
             for (const f of found) {
-              const entry = await fileDetails(f.path, signal);
-              const robot =
-                relative(root, f.path)
-                  .split(sep)
-                  .find((s) => /^frc\d+$/i.test(s)) || fallback;
+              const parts = relative(root, f.path).split(sep);
+              const entry = await known.details(f.path, place, parts.join('/'), signal);
+              const robot = parts.find((s) => /^frc\d+$/i.test(s)) || fallback;
               addFile(files, 'usb', f.path, { ...entry, robot });
             }
           });
         }
+        // Not if it was pulled out part way: that looks like an empty one.
+        if (place && (await readId(root)) === id) known.scanned(place);
       }
     });
   // A background sync goes by the robot's last listing (kept up to date while
@@ -258,9 +273,9 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive, re
       const listing = lastRobotListing();
       if (!listing) throw Error('Robot download running.');
       const robot = robotFolderName(settings);
-      const known = new Map([...files.values()].map((f) => [f.name + '|' + f.bytes, f]));
+      const here = new Map([...files.values()].map((f) => [f.name + '|' + f.bytes, f]));
       for (const f of listing.files) {
-        const prior = known.get(f.name + '|' + f.size);
+        const prior = here.get(f.name + '|' + f.size);
         addFile(files, 'robot', f.path, {
           name: f.name,
           bytes: f.size,
@@ -307,14 +322,25 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive, re
   await findVersions(
     files,
     {
-      path: (f) => (f.local ? join(state.directory, f.local) : f.usb ?? null),
+      path: (f) => (f.local ? join(directory, f.local) : f.usb ?? null),
       range: (id, start, length) => client.range(id, start, length)
     },
-    signal
+    signal,
+    known.compared
   );
+  await saveHashes();
   records = files;
   state.checked = checked;
   state.files = publicEntries(files);
+}
+
+// A copy of this log didn't match its hash. One remembered for it, or for a
+// shorter version it was replacing, may be wrong.
+function forgetHashes(file: RecordFile) {
+  for (const f of [file, ...[...records.values()].filter((r) => r.longer === file.key)]) {
+    if (f.local) hashes?.forget(join(state.directory, f.local));
+    if (f.usb) hashes?.forget(f.usb);
+  }
 }
 
 async function transfer(
@@ -329,6 +355,59 @@ async function transfer(
   const pull = direction === 'pull';
   // Local logs replaced by a longer version.
   const grown: string[] = [];
+  const copy = async (f: RecordFile, update: (bytes: number, stage?: string) => void) => {
+    if (!f.hash) throw new LogFileError('Missing SHA-256 checksum.');
+    checkName(f.name);
+    if (pull) {
+      const kind = /\.wpilog$/i.test(f.name)
+        ? 'roborio'
+        : /\.hoot$/i.test(f.name)
+          ? 'ctre-hoot'
+          : 'driver-station';
+      const day = parseLogName(f.name).recorded ?? new Date(f.recorded);
+      const parts =
+        store === 'drive' && f.driveFolders
+          ? [...f.driveFolders, f.name]
+          : logPathSegments(f.robot, day, kind, f.name);
+      // A shorter version here is replaced where it is.
+      const shorter = [...records.values()].find((r) => r.longer === f.key && r.local);
+      const path = await targetPath(state.directory, shorter?.local!.split('/') ?? parts);
+      update(0, 'download');
+      const stream = store === 'drive' ? await client.download(f.drive!) : createReadStream(f.usb!);
+      await receiveFile(path, stream, f, signal, update, shorter);
+      f.local = relative(state.directory, path).split(sep).join('/');
+      if (shorter) {
+        grown.push(f.local);
+        shorter.local = undefined;
+        shorter.session = undefined;
+        shorter.copies = shorter.copies.filter((c) => c !== 'local');
+      }
+    } else {
+      const path = join(state.directory, f.local!);
+      if (store === 'drive') {
+        const folder = connection()?.folder;
+        if (!folder?.writable) throw Error('Choose a writable folder.');
+        update(0, 'create folders');
+        const parts = f.local!.split('/');
+        const name = parts.pop()!;
+        checkName(name);
+        const parent = await client.ensureFolders(folder.id, parts);
+        await client.upload(parent, path, name, f.robot, f.bytes, f.hash, update);
+      } else {
+        const root = await checkVolume();
+        const target = await targetPath(root, [usbExportFolder, ...f.local!.split('/')]);
+        const shorter = [...records.values()].find((r) => r.longer === f.key && r.usb === target);
+        await receiveFile(target, createReadStream(path), f, signal, update, shorter);
+        f.usb = target;
+        if (shorter) {
+          shorter.usb = undefined;
+          shorter.copies = shorter.copies.filter((c) => c !== 'usb');
+        }
+      }
+    }
+    f.copies.push(pull ? 'local' : store);
+    if (pull) needsLocalRefresh = true;
+  };
   try {
     await runBatch(
       records,
@@ -360,59 +439,11 @@ async function transfer(
         state.busy = (pull ? 'Pulling from ' : 'Pushing to ') + (store === 'drive' ? 'Google Drive' : 'USB');
       },
       ioLog,
-      async (f, update) => {
-        if (!f.hash) throw new LogFileError('Missing SHA-256 checksum.');
-        checkName(f.name);
-        if (pull) {
-          const kind = /\.wpilog$/i.test(f.name)
-            ? 'roborio'
-            : /\.hoot$/i.test(f.name)
-              ? 'ctre-hoot'
-              : 'driver-station';
-          const day = parseLogName(f.name).recorded ?? new Date(f.recorded);
-          const parts =
-            store === 'drive' && f.driveFolders
-              ? [...f.driveFolders, f.name]
-              : logPathSegments(f.robot, day, kind, f.name);
-          // A shorter version here is replaced where it is.
-          const shorter = [...records.values()].find((r) => r.longer === f.key && r.local);
-          const path = await targetPath(state.directory, shorter?.local!.split('/') ?? parts);
-          update(0, 'download');
-          const stream = store === 'drive' ? await client.download(f.drive!) : createReadStream(f.usb!);
-          await receiveFile(path, stream, f, signal, update, shorter);
-          f.local = relative(state.directory, path).split(sep).join('/');
-          if (shorter) {
-            grown.push(f.local);
-            shorter.local = undefined;
-            shorter.session = undefined;
-            shorter.copies = shorter.copies.filter((c) => c !== 'local');
-          }
-        } else {
-          const path = join(state.directory, f.local!);
-          if (store === 'drive') {
-            const folder = connection()?.folder;
-            if (!folder?.writable) throw Error('Choose a writable folder.');
-            update(0, 'create folders');
-            const parts = f.local!.split('/');
-            const name = parts.pop()!;
-            checkName(name);
-            const parent = await client.ensureFolders(folder.id, parts);
-            await client.upload(parent, path, name, f.robot, f.bytes, f.hash, update);
-          } else {
-            const root = await checkVolume();
-            const target = await targetPath(root, [usbExportFolder, ...f.local!.split('/')]);
-            const shorter = [...records.values()].find((r) => r.longer === f.key && r.usb === target);
-            await receiveFile(target, createReadStream(path), f, signal, update, shorter);
-            f.usb = target;
-            if (shorter) {
-              shorter.usb = undefined;
-              shorter.copies = shorter.copies.filter((c) => c !== 'usb');
-            }
-          }
-        }
-        f.copies.push(pull ? 'local' : store);
-        if (pull) needsLocalRefresh = true;
-      },
+      (f, update) =>
+        copy(f, update).catch((e) => {
+          if (e instanceof ChecksumError) forgetHashes(f);
+          throw e;
+        }),
       (await loadSettings()).driveUploadWorkers,
       watchUploadWorkers,
       // During a download, which logs are isn't known yet.
@@ -691,6 +722,8 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
     if (!signal.aborted) throw e;
   } finally {
     state.driveActivity = undefined;
+    // What was read before it was stopped, or forgotten since the scan.
+    await saveHashes();
     // The stop request reports persistence errors to its own caller.
     if (savingStop) await savingStop.catch(() => {});
     controller = undefined;
