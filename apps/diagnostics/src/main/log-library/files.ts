@@ -118,8 +118,11 @@ export async function receiveFile(
           throw e;
         }
       )
-    )
+    ) {
+      // The same log came another way meanwhile.
+      if ((await digest(target, signal)) === file.hash) return;
       throw new LogFileError('A different file by this name already exists here. Both were kept.');
+    }
     await publishFile(tmp, target, file.bytes);
   } finally {
     await out.close().catch(() => {});

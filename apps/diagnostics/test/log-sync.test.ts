@@ -169,7 +169,10 @@ test('interruption, corruption, and failed file sync never publish a partial log
   mock.mock.restore();
   assert.deepEqual(await fs.readdir(dir), []);
   await receiveFile(path, bytes(), file, signal);
-  await assert.rejects(receiveFile(path, bytes(), file, signal), /exists/);
+  // The same again is no trouble; a different log by that name is.
+  await receiveFile(path, bytes(), file, signal);
+  const other = Buffer.from('fedcba');
+  await assert.rejects(receiveFile(path, bytes('fedcba'), { bytes: 6, hash: createHash('sha256').update(other).digest('hex') }, signal), /exists/);
   await fs.writeFile(path + '.part', 'abc');
   await assert.rejects(publishFile(path + '.part', path, 6), /size mismatch/);
   assert.equal(await fs.readFile(path, 'utf8'), 'abcdef');

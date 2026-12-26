@@ -24,6 +24,8 @@ export function heldText({ to, reason, message }: Held): string | undefined {
       return 'Older than the days set in Log Import.';
     case 'unnamed':
       return 'The robot hasn\'t named it: it never saw a Driver Station, or is still writing it.';
+    case 'elsewhere':
+      return `Coming from ${message} instead.`;
     case 'busy':
       return 'Waiting for the other copy to or from USB.';
     case 'failed':

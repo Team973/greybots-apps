@@ -19,6 +19,7 @@ export type HeldReason =
   | 'robot' // it mayn't be fetched now (message says why)
   | 'too old'
   | 'unnamed'
+  | 'elsewhere' // it's coming from another store (message says which)
   | 'busy' // someone's copying to or from USB by hand
   | 'failed';
 
@@ -270,12 +271,26 @@ export function plan(state: SyncState, now: number): Plan {
     return { state: 'copy', replaces: replaces && idOf(replaces) };
   }
 
+  // USB first: it's quicker, so Drive is left with what only it has.
   const routes: [Source, Source, boolean][] = [
     ['usb', 'local', wanted.usbPull],
     ['drive', 'local', wanted.drivePull],
     ['local', 'usb', wanted.usbPush],
     ['local', 'drive', wanted.drivePush]
   ];
+  // Where each log that's coming here comes from, by name: only one place at
+  // a time. If that doesn't work out, the next plan has it come from another.
+  const coming = new Map<string, Source>();
+  for (const copy of newest) if (copy.store !== 'local' && state.running.has(copyKey(copy, 'local'))) coming.set(plainName(copy.name), copy.store);
+  const route = (copy: Copy, to: Source, at: number | null): Verdict => {
+    const name = plainName(copy.name);
+    const verdict = decide(copy, to, groups.get(name) ?? [], at);
+    if (to !== 'local' || verdict.state !== 'copy') return verdict;
+    const from = coming.get(name) ?? copy.store;
+    if (from !== copy.store) return hold('elsewhere', from === 'usb' ? 'USB' : 'Google Drive');
+    coming.set(name, from);
+    return verdict;
+  };
   const selected: CopyTask[] = [];
   const automatic: CopyTask[] = [];
   const arrived: CopyId[] = [];
@@ -286,7 +301,7 @@ export function plan(state: SyncState, now: number): Plan {
     const sourceGone = !stores[request.from].here;
     for (const id of request.copies) {
       const copy = copies.get(id);
-      const verdict = copy ? decide(copy, request.to, groups.get(plainName(copy.name)) ?? [], request.at) : null;
+      const verdict = copy ? route(copy, request.to, request.at) : null;
       if (!verdict || !copy) {
         if (!sourceGone && !sure(request.from) && !stores[request.from].error) counts.open += 1;
         else counts.unavailable += 1;
@@ -305,7 +320,7 @@ export function plan(state: SyncState, now: number): Plan {
     if (!on || !stores[from].here) continue;
     for (const copy of newest) {
       if (copy.store !== from || !copy.bytes) continue;
-      const verdict = decide(copy, to, groups.get(plainName(copy.name))!, null);
+      const verdict = route(copy, to, null);
       if (verdict.state === 'here' && verdict.there && from === 'usb' && state.dealt.get(idOf(copy)) !== String(copy.bytes)) arrived.push(idOf(copy));
       if (verdict.state === 'copy') {
         pending.push({ id: idOf(copy), to });

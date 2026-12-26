@@ -272,6 +272,25 @@ test('what was found out before a store went, or missed what changed meanwhile, 
 // Random worlds, with the plan carried out as the workers would, a step at a
 // time: it ends with nothing left to do, never copies into a store that
 // hasn't been listed, and never loses the longest version of anything.
+test('a log in two places comes from one of them, and from the other if that fails', () => {
+  const both = [copy('usb', 'same', { drive: '/S' }), copy('drive', 'same'), copy('drive', 'drive only', { name: 'b.hoot' })];
+  const world = new World(both, only('usbPull', 'drivePull'));
+  const usb = `usb|usb/${name}>local`;
+  assert.deepEqual(world.copies(), ['drive|drive/b.hoot>local', usb]);
+  // Nor once that's under way.
+  const { key } = world.plan().tasks.find((t) => t.kind === 'copy' && t.from === 'usb')!;
+  world.do({ type: 'started', keys: [key] });
+  assert.deepEqual(world.copies(), ['drive|drive/b.hoot>local']);
+  assert.deepEqual(world.held('local'), ['elsewhere']);
+  world.do({ type: 'failed', key, message: 'Unplugged', retry: 'reconnect', store: 'usb', at: t0 });
+  assert.deepEqual(world.copies(), [`drive|drive/${name}>local`, 'drive|drive/b.hoot>local']);
+  // The other way round: Drive had begun before the stick was plugged in.
+  const drive = new World(both, only('usbPull', 'drivePull'), ['local', 'drive']);
+  drive.do({ type: 'started', keys: [drive.plan().tasks.find((t) => t.kind === 'copy' && t.id === `drive|drive/${name}`)!.key] });
+  drive.do({ type: 'usbFolder', here: true, at: t0 }, { type: 'connected', store: 'usb', at: t0 }).list('usb', both.slice(0, 1));
+  assert.deepEqual(drive.copies(), ['drive|drive/b.hoot>local']);
+});
+
 test('the cards count each log once, and tell waiting from stuck', () => {
   const count = (world: World, store: Source) => {
     const { stuck, waiting, ...counts } = storeCounts(rowsOf(world.state, world.plan()), store);

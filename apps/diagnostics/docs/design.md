@@ -228,7 +228,8 @@ Resuming after a replug, a restart or a failure needs no code of its own: what d
 | 9 | On the robot, and too old or not named yet | stays there |
 | 10 | From the robot and dealt with since it connected, or from USB and brought here before | nothing |
 | 11 | It failed, and it isn't time to try again | waits |
-| 12 | Otherwise | copy it |
+| 12 | It's coming here from another store already | waits |
+| 13 | Otherwise | copy it |
 
 **The same log** means the same SHA-256. The robot's logs have none until they're fetched, so they're matched by path, size and time in the index. A matching name and size is only good enough to share a row in the table. The hashes are kept in `index/hashes.json`.
 
