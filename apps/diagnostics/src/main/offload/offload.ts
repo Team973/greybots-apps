@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 
 import { isUnnamedLog, parseLogName, type MatchInfo, type OffloadedFile, type OffloadProgress, type RobotLogLocation } from '@shared/offload';
 import { logPathSegments } from '@shared/storage-layout';
-import { indexKey, loadIndex, storeIndex, type OffloadIndex } from './offload-index';
+import { indexKey, openIndexStore, type IndexStore } from './offload-index';
 import type { ClearCandidate } from './clear';
 import type { FileReader, FoundFile } from './readers';
 
@@ -71,12 +71,6 @@ export interface OffloadResult {
 // trips spent opening and closing many small files.
 const parallelFiles = 4;
 
-// The index is written at most this often while files are coming in, and
-// once at the end. Rewriting it after every file got slow with hundreds of
-// files. If the app stops in between, the next run finds the files on disk
-// by size, and restarts any download it can't tell was in progress.
-const indexWriteIntervalMs = 1000;
-
 // A robot that hasn't been told the time by a Driver Station thinks it's
 // 1970 or so; a file time from before this is no use for filing.
 const earliestBelievableTime = Date.UTC(2020, 0, 1);
@@ -111,34 +105,6 @@ function counter(onBytes: (count: number) => void): Transform {
   });
 }
 
-// Writes the index now and then rather than on every change.
-function indexWriter(dataDirectory: string, index: OffloadIndex) {
-  let dirty = false;
-  let lastWrite = 0;
-  let writing: Promise<void> = Promise.resolve();
-
-  const flush = (): Promise<void> => {
-    writing = writing
-      .catch(() => {})
-      .then(async () => {
-        if (!dirty) return;
-        dirty = false;
-        lastWrite = Date.now();
-        await storeIndex(dataDirectory, index);
-      });
-    return writing;
-  };
-
-  return {
-    changed() {
-      dirty = true;
-      // A failed write here shows up in the final flush.
-      if (Date.now() - lastWrite >= indexWriteIntervalMs) flush().catch(() => {});
-    },
-    flush
-  };
-}
-
 interface Download {
   file: FoundFile;
   location: RobotLogLocation;
@@ -148,19 +114,6 @@ interface Download {
   order: number;
   // It was here already, and has changed since.
   replaces?: boolean;
-}
-
-// The index of what's been pulled, and its writer, shared by jobs that run
-// at once (the robot and Driver Station logs) so neither writes over the
-// other's entries.
-export interface IndexStore {
-  index: OffloadIndex;
-  writer: ReturnType<typeof indexWriter>;
-}
-
-export async function openIndexStore(dataDirectory: string): Promise<IndexStore> {
-  const index = await loadIndex(dataDirectory);
-  return { index, writer: indexWriter(dataDirectory, index) };
 }
 
 // How deep a file is below `root`: 0 for a file in it.
@@ -173,7 +126,8 @@ function depthBelow(root: string, path: string): number {
 // are listed (several at once) while files are pulled, rather than every
 // folder first. A file is pulled again if it has changed size or time since
 // (a log that was still being written). A download that is cut off carries
-// on from where it stopped next time, if the file hasn't changed.
+// on from where it stopped next time, if the file hasn't changed. Given a
+// `store`, the caller flushes it.
 export async function offloadLogs(
   dataDirectory: string,
   job: OffloadJob,

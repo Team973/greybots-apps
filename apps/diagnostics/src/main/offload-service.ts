@@ -22,8 +22,8 @@ import type { TurboState } from '@shared/turbo';
 import { ioLog } from './io-log';
 import { clearableExtensions, clearLogs, type ClearCandidate } from './offload/clear';
 import { findRobot } from './offload/find-robot';
-import { loadIndex, storeIndex, type OffloadIndex } from './offload/offload-index';
-import { offloadLogs, openIndexStore, type MatchDone, type OffloadIo, type OffloadResult } from './offload/offload';
+import { loadIndex, openIndexStore } from './offload/offload-index';
+import { offloadLogs, type MatchDone, type OffloadIo, type OffloadResult } from './offload/offload';
 import { connectToRobot, LocalReader, SftpReader, type FoundFile } from './offload/readers';
 import { LiveWatch, listLogs, liveIn, markLive, stampOf } from './offload/live-logs';
 import { fetchRefusal, pauseRefusal, pauseRobotCode, resumeRobotCode } from './offload/turbo';
@@ -137,9 +137,12 @@ export async function listRobotLogs(settings: Settings, host: string) {
 }
 
 async function noteLive(directory: string, robot: string, paths: Set<string>, complete: boolean, more?: Set<string>): Promise<boolean> {
-  const index = await loadIndex(directory);
+  const { index, writer } = await openIndexStore(directory);
   const { changed, finished } = markLive(index, robot, paths, complete, more);
-  if (changed) await storeIndex(directory, index);
+  if (changed) {
+    writer.changed();
+    await writer.flush();
+  }
   live = { directory, logs: liveIn(index) };
   return finished;
 }
@@ -347,7 +350,7 @@ export async function runOffload(automatic: boolean, host?: string | null, turbo
     await ensureStorageLayout(directory);
     const robot = robotFolderName(settings);
     const since = settings.offloadDays > 0 ? new Date(Date.now() - settings.offloadDays * 24 * 60 * 60 * 1000) : null;
-    // One index for both jobs, so neither writes over the other's entries.
+    // Written once at the end, for both jobs.
     const store = await openIndexStore(directory);
 
     // Driver Station logs are on this computer: they don't wait for the robot.

@@ -142,7 +142,7 @@ A log still being written is fetched, as it is then, only when the robot connect
 - Folders are listed six at a time, and each folder's files are checked and queued as soon as it's listed. Four workers pull from the queue as files arrive, so the first file starts while the rest are still being listed.
 - The logs folders are listed once for data logs and Hoot logs together (they used to be listed once for each).
 - Files already here are checked all at once rather than one after another.
-- Driver Station logs (on this computer) are pulled alongside the robot's, not after. Both share one index, so neither writes over the other's entries.
+- Driver Station logs (on this computer) are pulled alongside the robot's, not after. Both share one index, as does everything else that changes it (`offload-index.ts` keeps the only copy and writes it in order), so nothing writes over another's entries.
 - The scan of the data folder for auto reports (which logs are new) runs while the robot is found, not before.
 - The page shows each stage: the addresses being tried, logging in, then for each part (the robot, Driver Station logs) the folders looked in, logs found and how many are new, while files are already being pulled. It asks for the status four times a second while a download runs.
 

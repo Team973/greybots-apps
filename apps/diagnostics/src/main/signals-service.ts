@@ -29,7 +29,7 @@ import { exportedName, HootLog } from './hoot/hoot-log';
 import { hootCompliancy, Owlet } from './hoot/owlet';
 import { openLive, readLive, readLiveRecords } from './live-service';
 import { loadNotes } from './notes-store';
-import { loadIndex, storeIndex } from './offload/offload-index';
+import { loadIndex, openIndexStore } from './offload/offload-index';
 import { loadSettings, storeSettings } from './settings-store';
 import {
   dataLogEvents,
@@ -297,7 +297,7 @@ export async function deleteLog(settings: Settings, id: string): Promise<{ remov
   for (const hoot of log.hoots) await fs.rm(hootCacheOf(directory, hoot.localPath), { recursive: true, force: true });
 
   const gone = new Set(remove);
-  const index = await loadIndex(directory);
+  const { index, writer } = await openIndexStore(directory);
   let changed = false;
   for (const [key, file] of Object.entries(index.files)) {
     if (gone.has(file.localPath)) {
@@ -311,7 +311,10 @@ export async function deleteLog(settings: Settings, id: string): Promise<{ remov
       changed = true;
     }
   }
-  if (changed) await storeIndex(directory, index);
+  if (changed) {
+    writer.changed();
+    await writer.flush();
+  }
   return { removed, kept };
 }
 

@@ -22,7 +22,7 @@ import { hootBus, hootStartTime } from '@shared/hoot';
 import type { ImportedFile, ImportProgress, TeamSource } from '@shared/import';
 import { isMacCompanion, parseLogName } from '@shared/offload';
 import { logPathSegments, type LogSource } from '@shared/storage-layout';
-import { indexKey, loadIndex, storeIndex } from '../offload/offload-index';
+import { indexKey, openIndexStore } from '../offload/offload-index';
 import { listZip, openZipEntry, type ZipEntry } from './zip';
 
 const sources: Record<string, LogSource> = {
@@ -234,7 +234,7 @@ export async function importLogs(dataDirectory: string, paths: string[], options
   const problems: string[] = [];
   const candidates = await candidatesIn(paths, problems, options.pathBase);
   const canivores = await knownCanivores(dataDirectory);
-  const index = await loadIndex(dataDirectory);
+  const { index, writer } = await openIndexStore(dataDirectory);
   const staging = join(dataDirectory, 'index', 'importing');
   await fs.mkdir(staging, { recursive: true });
   const now = new Date();
@@ -338,12 +338,13 @@ export async function importLogs(dataDirectory: string, paths: string[], options
           offloadedAt: new Date().toISOString(),
           match: parseLogName(candidate.name).match
         };
+        writer.changed();
       } catch (error) {
         Object.assign(result, { outcome: 'error', message: (error as Error).message });
       }
       options.onFile?.(result);
     }
-    await storeIndex(dataDirectory, index);
+    await writer.flush();
     return { files: staged.map((s) => s.result), problems };
   } finally {
     await fs.rm(staging, { recursive: true, force: true });
