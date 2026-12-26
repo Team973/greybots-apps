@@ -30,6 +30,8 @@ const error = ref('');
 const active = ref<Source>();
 const folder = ref('');
 const editing = ref(false);
+// Off each time: only someone's choice keeps their sign-in on this computer.
+const stay = ref(false);
 const stores = [
   { id: 'local', name: 'Local', icon: 'M3 4h18v12H3z M1 20h22 M9 16v4m6-4v4' },
   { id: 'drive', name: 'Google Drive', icon: 'M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13.5 1A4.5 4.5 0 0 1 18 19Z' },
@@ -567,8 +569,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           <template v-if="active === 'drive' && !enabled('drive')">
             <div><strong>Google Drive</strong><p>Off</p></div>
             <div>
-              While Drive is off, Diagnostics doesn't read your saved Google sign-in or contact Google. Turning it on
-              may make your system ask to unlock its secure storage, if you've signed in before.
+              While Drive is off, Diagnostics doesn't read your saved Google sign-in or contact Google.
             </div>
             <button :disabled="busy" @click="toggleStore('drive')">Turn on Google Drive</button>
           </template>
@@ -576,7 +577,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             <div>
               <strong>{{ state.account || 'Google Drive' }}</strong>
               <p>{{ state.folder || 'No archive root selected' }}</p>
-              <small v-if="state.account && !state.persistent">Session only · Secure storage unavailable</small>
+              <small v-if="state.account && !state.persistent">Signed in until you close Diagnostics</small>
               <label class="gl-workers"
                 >Upload workers
                 <select
@@ -597,12 +598,18 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
               reads older flat archives. <strong v-if="state.folder && !state.writable">Read only</strong>
             </div>
             <div v-else>
-              Choose a Desktop OAuth client JSON and sign in through your browser. Your system may ask to unlock
-              secure storage to remember your sign-in. Google grants read access across Drive and write access to
+              Sign in through your browser with a Google account that can open the team's logs. On a shared laptop, use
+              the team's logs-only account. Google grants read access across that account's Drive and write access to
               app files. Only the chosen folder is scanned.
+              <label class="gl-stay"><input v-model="stay" type="checkbox" :disabled="busy" /> Stay signed in on this computer</label>
+              <small>{{
+                stay
+                  ? "Anyone who can use this computer account could open that Google account's Drive. Don't use your own on a shared laptop."
+                  : "You'll sign in again each time you open Diagnostics."
+              }}</small>
             </div>
             <div class="gl-actions">
-              <button v-if="!state.account" :disabled="busy" @click="act({ kind: 'signIn' })">
+              <button v-if="!state.account" :disabled="busy" @click="act({ kind: 'signIn', stay })">
                 Sign in with Google
               </button>
               <template v-else
@@ -611,6 +618,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
                   :disabled="busy"
                   @click="
                     act({ kind: 'signOut' });
+                    stay = false;
                     editing = false;
                     folder = '';
                   "

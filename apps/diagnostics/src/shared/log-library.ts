@@ -143,7 +143,9 @@ export interface ScanProgress {
   logs?: number;
 }
 export type LibraryAction =
-  | { kind: 'signIn' | 'signOut' | 'usbFolder' | 'open' }
+  // Whether to stay signed in after the app closes.
+  | { kind: 'signIn'; stay: boolean }
+  | { kind: 'signOut' | 'usbFolder' | 'open' }
   // Looks in one store again, or all of them.
   | { kind: 'refresh'; store?: Source }
   // One store's transfers, or everything that's going.

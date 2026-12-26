@@ -1,12 +1,25 @@
 import { fileURLToPath, URL } from 'node:url'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 
 import { defineConfig } from 'electron-vite'
 import vue from '@vitejs/plugin-vue'
 import type { Plugin } from 'vite'
 
+import { desktopClient } from './src/main/log-library/oauth'
+
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8'))
 const shared = fileURLToPath(new URL('./src/shared', import.meta.url))
+
+// The team's Google client, for signing in to Drive: the Desktop app JSON
+// from the Google Cloud console. GitHub Actions passes its text; on a
+// computer it's a client_secret*.json here, which git ignores. Without either
+// the app builds, but can't sign in.
+function googleClient() {
+  const here = new URL('./', import.meta.url)
+  const file = readdirSync(here).find((name) => /^client_secret.*\.json$/.test(name))
+  const json = process.env.GOOGLE_DESKTOP_CLIENT || (file && readFileSync(new URL(file, here), 'utf-8'))
+  return json ? desktopClient(json) : null
+}
 
 // ssh2 tries two optional native addons, inside try/catch, and does without
 // them. Bundled, they'd load outside that try, built for Node rather than
@@ -30,6 +43,9 @@ function ssh2WithoutNativeAddons(): Plugin {
 // between the two), and the renderer (the Vue app in the window).
 export default defineConfig({
   main: {
+    define: {
+      __GOOGLE_CLIENT__: JSON.stringify(googleClient())
+    },
     resolve: { alias: { '@shared': shared } },
     plugins: [ssh2WithoutNativeAddons()]
   },

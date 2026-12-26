@@ -56,16 +56,47 @@ The log the robot is writing now is marked **Still being written**, with when it
 
 After a disconnect, what's pushed is the log as last fetched. Press **Fetch again** (or **Download now** on Log Import) before unplugging to include everything up to then. Otherwise the rest is fetched and pushed the next time the robot connects. You can also select the log and push it at any time.
 
-## Set up a Google Desktop OAuth client
+## Set up Google Drive
 
-1. In the [Google Cloud console](https://console.cloud.google.com/), choose a team-controlled project and enable the [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
-2. In **Google Auth Platform**, configure branding, support email and audience. For an external app in testing, add the Google accounts that will try Diagnostics as test users. Each account needs access to the team folder.
-3. In **Data Access**, configure `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/drive.file`. Read access covers the account's Drive, including existing team logs. Diagnostics scans the selected folder and its subfolders. The app uses file access to create and rename its uploads. Review Google's [restricted scope requirements](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) before broader distribution.
-4. In **Clients**, create an OAuth client of type **Desktop app**. Download the JSON and keep it outside the repository. Never paste it into chat or attach it to a PR.
-5. In **Log Library → Google Drive → Sign in with Google**, choose that JSON and finish consent in the browser on the same computer. The [desktop flow](https://developers.google.com/identity/protocols/oauth2/native-app) uses PKCE and a temporary loopback listener. No hosted callback is needed.
-6. Choose **Configure Google Drive destination**, paste the archive root folder URL or ID, then **Check and use folder**. Start with an empty test folder. Push one small log, check its final name in Drive, and pull it into a second test data directory. Verify the bytes before using the team archive. Check shared drive permissions separately.
+1. In **Log Library**, turn on **Google Drive**, then choose **Sign in with Google** and finish in the browser on the same computer. Use a Google account that can open the team's logs folder: a regular Gmail account is fine. If Google says it hasn't verified the app, choose **Advanced**, then **Go to Greybots Diagnostics**.
+   Tick **Stay signed in on this computer** to skip this next time.
+2. Choose **Configure Google Drive destination**, paste the archive root folder's URL or ID, then **Check and use folder**.
+3. Turn on **Pull**, **Push** or both.
 
-Google Drive is off until you turn it on, and the app remembers which. While it's off, Diagnostics never reads the saved sign-in, touches the system's keyring for Drive or contacts Google, so nobody is asked for a keyring password unless they use Drive. Whether it's on is kept in the ordinary settings file, not with the encrypted sign-in. Signing out turns it off. The main process uses [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) to remember the client, refresh token, account, folder and choices. Without secure storage, including Linux's basic text backend, the connection lasts only until exit. **Sign out** forgets the local connection. To revoke the app's grant, remove access in your Google account. If authorization expires, sign out and repeat sign-in.
+Google Drive is off until you turn it on, and the app remembers which. While it's off, Diagnostics never reads the saved sign-in or contacts Google. Signing out turns it off. If authorization expires, sign out and sign in again.
+
+### On a shared laptop
+
+Sign in with the team's **logs-only account**, not your own. It's an ordinary account in the team's Workspace that only has the logs folder shared with it, as an editor. Then the sign-in saved on that laptop can't open anyone's other files. Don't share anything else with that account, or add it to groups that have other folders.
+
+### Where the sign-in is kept
+
+Unless you tick **Stay signed in on this computer**, nowhere: it's gone when Diagnostics closes. Only the chosen folder and the Pull and Push switches are kept, in `drive-folder.json`, and signing in brings them back if that account can open the folder.
+
+If you tick it, Diagnostics saves a Google refresh token in its data folder, encrypted:
+
+- **Windows:** `drive-session.bin`, encrypted for your Windows user with [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
+- **macOS and Linux:** `drive-session.enc`, encrypted with a random key made on that computer, `drive-session.key`. Only your user can read either file. The system's keyring would be stronger, but it can ask for a password, and on a Mac asks again after updates because the app isn't signed.
+
+The key helps if the sign-in's file gets out by itself. It **doesn't** stop a program running as you, or anyone with a copy of the whole folder, such as a backup: they'd have the key too. They could read everything that account can open in Drive, not only the logs, and change or delete the files Diagnostics uploaded with it. They couldn't reach Gmail, Calendar or the account's password. Google has no permission that covers only one folder, which is why shared laptops use an account that only has the logs.
+
+**Sign out** deletes all of these but doesn't tell Google, since that might sign out other laptops using the same account. If a laptop is lost, remove Diagnostics' access in the [Google account's settings](https://myaccount.google.com/connections). A Workspace admin can also do it for the logs-only account.
+
+## The team's Google client
+
+Released versions have the team's Google client built in, so nobody has to supply one. Someone who manages the team's Google Workspace sets it up once:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), choose a project that belongs to the team's Workspace organization and enable the [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
+2. In **Google Auth Platform**, configure branding and a support email, and set the audience to **External**, since most of the team uses regular Gmail accounts. Then choose **Publish app**, so its status is **In production**: while it's **Testing**, everyone is [signed out after 7 days](https://developers.google.com/identity/protocols/oauth2#expiration). Without Google's verification, people see a warning as they sign in, and only [100 accounts](https://support.google.com/cloud/answer/15549945) can ever use it.
+3. In **Data Access**, add `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/drive.file`. Read access covers the account's Drive, including existing team logs, though Diagnostics only scans the chosen folder. File access lets it create and rename its own uploads.
+4. In **Clients**, create an OAuth client of type **Desktop app** and download its JSON.
+5. In the GitHub repository's **Settings → Secrets and variables → Actions**, add a repository secret named `GOOGLE_DESKTOP_CLIENT` with the whole text of that JSON.
+
+To sign in from a build made on your own computer, put the downloaded `client_secret….json` in `apps/diagnostics` before building. Git ignores it. Without a client the app still builds, but **Sign in with Google** says it can't.
+
+Google [doesn't treat a desktop app's client secret as a secret](https://developers.google.com/identity/protocols/oauth2#installed), since anyone can extract it from the app. The [sign-in](https://developers.google.com/identity/protocols/oauth2/native-app) is protected by PKCE and a temporary loopback listener. It's kept out of the public repository so that others don't build apps that use the team's name and quota.
+
+On a Mac or Linux, anyone signed in with an earlier version signs in and chooses the folder once more. The old file is deleted once Drive is on. On Windows they stay signed in with the client they used, until they sign out.
 
 ## Transfer safety and limits
 

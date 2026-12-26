@@ -38,6 +38,7 @@ try {
       outfile,
       logLevel: 'warning',
       plugins: [workers],
+      define: { __GOOGLE_CLIENT__: JSON.stringify({ client_id: 'demo.apps.googleusercontent.com', client_secret: 'mock' }) },
       // ssh2's native parts are optional: without them it uses Node's own.
       external: ['*.node'],
       alias: { '@shared': join(src, 'shared'), '@main': join(src, 'main'), electron: join(here, 'electron-stub.ts') }

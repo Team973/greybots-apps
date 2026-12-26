@@ -2,7 +2,7 @@
 
 The robot diagnostics app ([tracking issue #104](https://github.com/Team973/greybots-apps/issues/104)). It runs on the pit laptop next to Preflight, talks to the robot directly, and keeps what it pulls off the robot on that computer. This document records the decisions made when it was scaffolded ([#102](https://github.com/Team973/greybots-apps/issues/102)).
 
-See [Log Library and Google Drive setup](log-library.md) for log locations, sync controls, and the desktop OAuth client.
+See [Log Library and Google Drive setup](log-library.md) for log locations, sync controls, and the team's Google client.
 
 ## Why it isn't part of Preflight
 
@@ -212,7 +212,7 @@ Resuming after a replug, a restart or a failure needs no code of its own: what d
 3. A listing that couldn't be finished is reported as failed, never as a short list, or every log it missed looks deleted.
 4. Workers check again before they write. A plan can be out of date by the time its task starts.
 5. Every failure says when it may be tried again. There's no timer to slow a retry down, so one without a wait would spin.
-6. With Drive off (`driveLibrary` in the settings, and the default), nothing calls `safeStorage` for it: that's what makes the system ask for a keyring password. `drive-off.test.ts` checks.
+6. With Drive off (`driveLibrary` in the settings, and the default), its saved sign-in is never read. `drive-off.test.ts` checks. On a Mac or Linux, Drive never calls `safeStorage`, on or off: that's what makes the system ask for a keyring password. [Where the sign-in is kept](log-library.md#where-the-sign-in-is-kept) has the tradeoff.
 
 **What's copied.** For each log and each place it could go, the first line that applies wins:
 
@@ -540,7 +540,7 @@ There's **one auto report configuration** (`theAutoReport`: the first made; libr
 | Linux | `.AppImage` |
 | macOS | `.dmg`, for Apple silicon and for Intel |
 
-Nothing is code signed. Windows shows a SmartScreen warning on install ("More info" → "Run anyway"), and macOS refuses to open the app until it's allowed under System Settings → Privacy & Security. Before broad macOS distribution, sign and notarize the app with a consistent Developer ID identity across releases. Unsigned test builds can trigger repeated Keychain prompts when restoring a saved session. See [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
+Nothing is code signed. Windows shows a SmartScreen warning on install ("More info" → "Run anyway"), and macOS refuses to open the app until it's allowed under System Settings → Privacy & Security. Before broad macOS distribution, sign and notarize the app with a consistent Developer ID identity across releases. Unsigned builds can trigger repeated Keychain prompts for the account that syncs reports (`cloud-sync.ts`). Drive's sign-in doesn't use the Keychain. See [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
 
 ## Left open
 
