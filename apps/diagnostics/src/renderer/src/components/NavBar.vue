@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
-import { useViewModeStore } from '@greybots/common/stores/view-mode-store';
 
+import QuickSettings from '@/components/QuickSettings.vue';
 import { captureChart, shareRequest, openRequest } from '@/sharing';
 import { transferIcons, type TransferIndicator } from '@shared/log-library';
 import { useSyncStore } from '@/stores/sync-store';
 
-const viewMode = useViewModeStore();
-const toggleTheme = () => viewMode.setThemePreference(viewMode.isDarkMode ? 'light' : 'dark');
+const settingsOpen = ref(false);
+// Not over what an assistant's just brought up.
+let unsubscribe: (() => void) | undefined;
+onMounted(() => { unsubscribe = window.onOpenRequest(() => { settingsOpen.value = false; }); });
+onUnmounted(() => unsubscribe?.());
 
 // The robot's connection, as the main process last found it (it looks every
 // 10 s), and whether a download is running or the last one was cut off.
@@ -49,21 +52,16 @@ const interrupted = computed(() => !!offload.value && !offload.value.running && 
     <RouterLink to="/import" class="nav-button">Log Import</RouterLink>
     <RouterLink to="/export" class="nav-button">Log Export</RouterLink>
     <RouterLink to="/debug" class="nav-button" title="Every file operation while logs come in or go out">Debug</RouterLink>
-    <RouterLink to="/settings" class="nav-button">Settings</RouterLink>
     <button v-if="captureChart" id="share" class="nav-button" @click="shareRequest = captureChart()">Get Share Link 📋</button>
     <button class="nav-button" @click="openRequest = ''">Go To Share Link 📋</button>
     <RouterLink id="robot-status" to="/import" class="robot-badge" :class="robot.state" :title="robot.title">
       <span class="dot" aria-hidden="true"></span>{{ robot.label }}<span v-if="interrupted" class="interrupted"> · Download interrupted</span>
     </RouterLink>
-    <button
-      class="nav-button theme-button"
-      :aria-label="viewMode.isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'"
-      :title="viewMode.isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'"
-      @click="toggleTheme"
-    >
-      <span aria-hidden="true">{{ viewMode.isDarkMode ? '☀' : '☾' }}</span>
+    <button id="open-settings" class="nav-button settings-button" aria-label="Settings" title="Settings" @click="settingsOpen = true">
+      <span aria-hidden="true">⚙️</span>
     </button>
   </header>
+  <QuickSettings :open="settingsOpen" @close="settingsOpen = false" />
 </template>
 
 <style scoped>
@@ -166,7 +164,7 @@ const interrupted = computed(() => !!offload.value && !offload.value.running && 
   }
 }
 
-.theme-button {
+.settings-button {
   padding: 6px 10px;
   font-size: 1.15rem;
   line-height: 1;

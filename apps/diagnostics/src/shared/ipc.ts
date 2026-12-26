@@ -180,6 +180,12 @@ export interface DiagnosticsApi {
   createShare(snapshot: import('./share').Snapshot): Promise<string>;
   resolveShare(link: string, locate: boolean): Promise<import('./share').Snapshot | null>;
   takeShare(): Promise<string | null>;
+  // What an assistant, or one of its links, asked the window to show, once
+  // (window.onOpenRequest says there's something), or null.
+  takeOpenRequest(): Promise<import('./mcp').OpenRequest | null>;
+  getMcpStatus(): Promise<import('./mcp').McpStatus>;
+  // Turns the MCP server on or off. Resolves once it's started or stopped.
+  setMcpServer(on: boolean): Promise<import('./mcp').McpStatus>;
   getAppInfo(): Promise<AppInfo>;
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<SaveSettingsResult>;
@@ -313,6 +319,7 @@ export interface DiagnosticsApi {
 export const ipcChannels: (keyof DiagnosticsApi)[] = [
   'libraryAction', 'getSyncState',
   'createShare', 'resolveShare', 'takeShare',
+  'takeOpenRequest', 'getMcpStatus', 'setMcpServer',
   'getAppInfo',
   'getSettings',
   'saveSettings',

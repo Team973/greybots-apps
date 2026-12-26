@@ -33,10 +33,11 @@ import { palette } from '@/palette';
 import { allLevels, eventColor, eventLevels, isProblem, noteEvent, shownEvent, type EventFilter } from '@/review';
 import { maxTraces, usePlotStore, type AxisSide, type BandSide, type PlotTarget, type TraceColor } from '@/stores/plot-store';
 
+import type { LogView } from '@shared/mcp';
 import type { Snapshot } from '@shared/share';
 import { captureChart } from '@/sharing';
 
-const props = defineProps<{ initialView?: Snapshot }>();
+const props = defineProps<{ initialView?: LogView }>();
 let initial = props.initialView;
 const plotStore = usePlotStore();
 const settingsStore = useSettingsStore();
@@ -360,9 +361,11 @@ async function openLog() {
     summary.value = opened;
     if (initial?.logId === opened.id) {
       fitMatchPending = false;
-      plotStore.applyView(initial.layout, key => key);
-      plotStore.showTab(plotStore.panels[initial.tab - 1]?.id ?? 'line');
-      eventFilter.value = { kinds: initial.layout.eventKinds ?? [], levels: initial.levels, routine: initial.routine };
+      if (initial.layout) {
+        plotStore.applyView(initial.layout, key => key);
+        plotStore.showTab(plotStore.panels[initial.tab - 1]?.id ?? 'line');
+        eventFilter.value = { kinds: initial.layout.eventKinds ?? [], levels: initial.levels, routine: initial.routine };
+      }
       plotStore.setView([initial.start, initial.end]);
       pin.value = initial.cursor;
       initial = undefined;

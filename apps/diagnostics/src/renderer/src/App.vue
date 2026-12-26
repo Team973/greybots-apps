@@ -6,7 +6,7 @@ import { useViewModeStore } from '@greybots/common/stores/view-mode-store';
 import { liveSessions } from '@shared/live';
 import { shortcutFromPress } from '@shared/shortcuts';
 import ShareDialog from '@/components/ShareDialog.vue';
-import type { Snapshot } from '@shared/share';
+import type { LogView } from '@shared/mcp';
 import NavBar from '@/components/NavBar.vue';
 import { useSettingsStore } from '@/stores/settings-store';
 import { useSyncStore } from '@/stores/sync-store';
@@ -25,9 +25,9 @@ viewMode.updateDarkMode();
 // page picks the session up from the address.
 const router = useRouter();
 const route = useRoute();
-const initial = shallowRef<Snapshot>();
+const initial = shallowRef<LogView>();
 const revision = ref(0);
-async function openShared(view: Snapshot) {
+async function openShared(view: LogView) {
   initial.value = view;
   revision.value++;
   await router.push('/signals');
@@ -37,8 +37,21 @@ const settings = useSettingsStore();
 const sync = useSyncStore();
 onMounted(() => {
   settings.load();
-  if (!route.meta.bare) sync.load().catch((error) => console.error(error));
+  if (route.meta.bare) return;
+  sync.load().catch((error) => console.error(error));
+  // Settings can be changed by more than this window: an assistant's sync
+  // controls, say. An old copy saved again would undo them.
+  window.onSettingsChanged(() => settings.load());
+  window.onOpenRequest(showRequested);
+  showRequested();
 });
+// What an assistant, or one of its links, wants shown.
+async function showRequested() {
+  const request = await window.diagnostics.takeOpenRequest();
+  if (!request) return;
+  if ('view' in request) await openShared(request.view);
+  else await router.push(request);
+}
 window.addEventListener('keydown', (event) => {
   const pressed = shortcutFromPress(event);
   if (!pressed) return;

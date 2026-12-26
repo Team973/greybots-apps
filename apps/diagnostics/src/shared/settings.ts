@@ -20,6 +20,8 @@ export interface Settings {
   // Google Drive's on. Kept here rather than with the sign-in, which is
   // encrypted: with Drive off, the system's keyring is never touched.
   driveLibrary: boolean;
+  // An AI assistant on this computer can use the app (main/mcp/).
+  mcpServer: boolean;
   teamNumber: number;
   addressMode: AddressMode;
   // An IP address or hostname. Only used in manual mode.
@@ -50,6 +52,7 @@ export const defaultSettings: Settings = {
   robotLibrary: true,
   usbLibrary: true,
   driveLibrary: false,
+  mcpServer: false,
   teamNumber: 973,
   addressMode: 'team',
   manualAddress: '',
@@ -103,6 +106,7 @@ export function normalizeSettings(raw: unknown): Settings {
     robotLibrary: input.robotLibrary !== false,
     usbLibrary: input.usbLibrary !== false,
     driveLibrary: input.driveLibrary === true,
+    mcpServer: input.mcpServer === true,
     teamNumber: typeof input.teamNumber === 'number' && Number.isFinite(input.teamNumber)
       ? Math.trunc(input.teamNumber)
       : defaultSettings.teamNumber,
