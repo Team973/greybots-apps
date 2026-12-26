@@ -46,6 +46,8 @@ export interface StoreFacts {
   // Something in it has changed, and it hasn't been listed since: `copies`
   // may be wrong.
   stale: boolean;
+  // It's changed again since the listing under way began.
+  again: boolean;
   listedAt: number | null;
   // Asked to be listed again (Refresh).
   due: boolean;
@@ -130,7 +132,8 @@ export type SyncEvent =
   // A complete listing: never a part of one.
   | { type: 'listed'; store: Source; generation: number; copies: Copy[]; at: number }
   | { type: 'listFailed'; store: Source; generation: number; message: string }
-  | { type: 'changed'; store: Source }
+  // `back`: something's been plugged in again, so what failed may work now.
+  | { type: 'changed'; store: Source; back?: boolean }
   | { type: 'copyAdded'; copy: Copy }
   | { type: 'copyGone'; id: CopyId }
   | { type: 'hashed'; id: CopyId; stamp: string; hash: string }
@@ -152,7 +155,7 @@ export type SyncEvent =
   | { type: 'started' | 'done'; keys: string[] }
   | { type: 'failed'; key: string; message: string; retry: Retry; store?: Source; at: number };
 
-const absent = (): StoreFacts => ({ here: false, generation: 0, known: false, stale: false, listedAt: null, due: false, error: '', touched: null });
+const absent = (): StoreFacts => ({ here: false, generation: 0, known: false, stale: false, again: false, listedAt: null, due: false, error: '', touched: null });
 
 export const initialState = (now: number): SyncState => ({
   wanted: { robotPull: false, usbPull: false, usbPush: false, drivePull: false, drivePush: false, offloadDays: 0, shown: false },
@@ -183,7 +186,7 @@ function comesOrGoes(state: SyncState, store: Source, here: boolean, at: number)
   for (const [key, failure] of state.failures) if (failure.store === store) state.failures.delete(key);
   if (store !== 'robot') return;
   const { robot } = state;
-  robot.all = here && state.wanted.robotPull;
+  robot.all = here && state.wanted.robotPull && !robot.downloading;
   robot.writing = new Set();
   robot.refusal = null;
   robot.goneSince = here ? null : robot.goneSince ?? at;
@@ -198,7 +201,7 @@ export function apply(state: SyncState, event: SyncEvent): void {
       break;
     case 'listing':
       state.stores[event.store].touched = new Set();
-      state.stores[event.store].stale = false;
+      state.stores[event.store].again = false;
       state.stores[event.store].due = false;
       break;
     case 'listed': {
@@ -214,7 +217,7 @@ export function apply(state: SyncState, event: SyncEvent): void {
         else if (!now.hash && copy.hash && stampOf(now) === stampOf(copy)) now.hash = copy.hash;
       }
       for (const [id, copy] of listed) if (!touched.has(id)) state.copies.set(id, copy);
-      Object.assign(store, { known: true, listedAt: event.at, error: '', touched: null });
+      Object.assign(store, { known: true, stale: store.again, listedAt: event.at, error: '', touched: null });
       break;
     }
     case 'listFailed': {
@@ -223,7 +226,8 @@ export function apply(state: SyncState, event: SyncEvent): void {
       break;
     }
     case 'changed':
-      state.stores[event.store].stale = true;
+      state.stores[event.store].stale = state.stores[event.store].again = true;
+      if (event.back) for (const [key, failure] of state.failures) if (failure.store === event.store) state.failures.delete(key);
       break;
     case 'copyAdded': {
       const id = copyId(event.copy.store, event.copy.ref);

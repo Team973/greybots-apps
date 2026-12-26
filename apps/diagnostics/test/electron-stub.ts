@@ -14,4 +14,6 @@ export const safeStorage = {};
 export const nativeImage = {};
 export const utilityProcess = {};
 export class BrowserWindow {}
-export class Notification {}
+export class Notification {
+  static isSupported = () => false;
+}

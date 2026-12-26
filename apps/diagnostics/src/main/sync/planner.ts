@@ -63,6 +63,9 @@ export interface Plan {
   wakeAt: number | null;
   // How each request stands: over once none of its copies are open.
   requests: Map<number, { open: number; present: number; unavailable: number; failed: number }>;
+  // Logs on USB found to be here already, however they came: remembered, so
+  // one deleted here later isn't brought back from that stick.
+  arrived: CopyId[];
 }
 
 // How often a store's listed again while there's a use for it. This computer
@@ -117,7 +120,8 @@ export function plan(state: SyncState, now: number): Plan {
     const asked = facts.due || state.requests.some((r) => r.from === store || r.to === store);
     const first = !facts.known && (listNeeded[store] || wanted.shown || asked) && !(store === 'robot' && robot.all);
     const again = facts.listedAt === null || !listNeeded[store] ? Infinity : facts.listedAt + listEveryMs[store];
-    if (!first && !facts.due && !facts.stale && now < again) {
+    const failed = !!facts.error && (listNeeded[store] || wanted.shown);
+    if (!first && !failed && !facts.due && !facts.stale && now < again) {
       if (again !== Infinity) wake(again);
       continue;
     }
@@ -183,12 +187,14 @@ export function plan(state: SyncState, now: number): Plan {
     if (known !== undefined) return known;
     const key = `compare|${pair}`;
     if (waiting(key)) return false;
-    compares.push({ kind: 'compare', key, lane: 'local', pair, shorter: idOf(shorter), longer: idOf(longer) });
+    const lane = shorter.store === 'usb' || longer.store === 'usb' ? 'usb' : 'local';
+    compares.push({ kind: 'compare', key, lane, pair, shorter: idOf(shorter), longer: idOf(longer) });
     return undefined;
   };
 
-  type Verdict = { state: 'copy'; replaces?: CopyId } | { state: 'here' } | { state: 'held'; reason: HeldReason; message?: string };
+  type Verdict = { state: 'copy'; replaces?: CopyId } | { state: 'here'; there?: boolean } | { state: 'held'; reason: HeldReason; message?: string };
   const nothing: Verdict = { state: 'here' };
+  const isThere: Verdict = { state: 'here', there: true };
   const hold = (reason: HeldReason, message?: string): Verdict => ({ state: 'held', reason, message });
 
   // The table in docs/design.md: the first line that applies wins.
@@ -218,13 +224,13 @@ export function plan(state: SyncState, now: number): Plan {
     else if (mine === null && (to !== 'local' || from === 'drive')) {
       return hold('failed', from === 'drive' ? 'Google Drive has no checksum for it.' : "Couldn't be read.");
     }
-    if (mine && byHash.has(`${to}|${mine}`)) return nothing;
+    if (mine && byHash.has(`${to}|${mine}`)) return isThere;
     for (const other of unhashed.get(size) ?? []) if (hashOf(other) === undefined) unsure = true;
     for (const other of there) {
       if (other.bytes === copy.bytes) continue;
       if (other.bytes > copy.bytes) {
         const same = isStart(copy, other);
-        if (same) return nothing;
+        if (same) return isThere;
         if (same === undefined) unsure = true;
       } else if (to !== 'drive') {
         const same = isStart(other, copy);
@@ -264,6 +270,7 @@ export function plan(state: SyncState, now: number): Plan {
   ];
   const selected: CopyTask[] = [];
   const automatic: CopyTask[] = [];
+  const arrived: CopyId[] = [];
   const requests: Plan['requests'] = new Map();
   for (const request of state.requests) {
     const counts = { open: 0, present: 0, unavailable: 0, failed: 0 };
@@ -290,6 +297,7 @@ export function plan(state: SyncState, now: number): Plan {
     for (const copy of newest) {
       if (copy.store !== from || !copy.bytes) continue;
       const verdict = decide(copy, to, groups.get(plainName(copy.name))!, null);
+      if (verdict.state === 'here' && verdict.there && from === 'usb' && state.dealt.get(idOf(copy)) !== String(copy.bytes)) arrived.push(idOf(copy));
       if (verdict.state === 'copy') automatic.push(copyTask(copy, to, verdict.replaces));
       else if (verdict.state === 'held') held.push({ id: idOf(copy), to, reason: verdict.reason, message: verdict.message });
     }
@@ -351,7 +359,7 @@ export function plan(state: SyncState, now: number): Plan {
   }
 
   for (const list of [selected, fetches, automatic, compares, hashes]) list.forEach(add);
-  return { tasks: [...tasks.values()], held, wakeAt: wakeAt === Infinity ? null : wakeAt, requests };
+  return { tasks: [...tasks.values()], held, wakeAt: wakeAt === Infinity ? null : wakeAt, requests, arrived };
 }
 
 const copyKey = (copy: Copy, to: Source) => `copy|${copy.store}→${to}|${copy.hash ?? `${copy.ref}|${stampOf(copy)}`}`;

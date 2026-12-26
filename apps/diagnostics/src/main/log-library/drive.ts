@@ -293,7 +293,7 @@ export class Drive {
             body: JSON.stringify({ name })
           }
         );
-        return;
+        return uploaded.id;
       }
       throw Error('Cannot upload an empty file.');
     } finally {

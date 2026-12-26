@@ -17,6 +17,10 @@ export function watchUploadWorkers(resize: (count: number) => void) {
   return () => uploadListeners.delete(resize);
 }
 
+// Told after the settings are saved.
+const listeners = new Set<(settings: Settings) => void>();
+export const onSettings = (listener: (settings: Settings) => void) => { listeners.add(listener); };
+
 export async function loadSettings(): Promise<Settings> {
   if (cached) return cached;
 
@@ -45,4 +49,5 @@ export async function storeSettings(settings: Settings): Promise<void> {
   if (settings.driveUploadWorkers !== previousWorkers) {
     for (const resize of uploadListeners) resize(settings.driveUploadWorkers);
   }
+  for (const listener of listeners) listener(settings);
 }

@@ -3,7 +3,8 @@ import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { batchIndicator, type TransferIndicator } from '@shared/log-library';
-import { libraryAction, libraryBusy, libraryState, libraryTransfers, startLibrary } from './log-library/service';
+import { libraryAction, libraryBusy, libraryFiles, libraryState, libraryTransfers, startLibrary } from './log-library/service';
+import { dispatch } from './sync/engine';
 import { Publisher, stateChanged, publishTo } from './sync/publisher';
 import { incomingShare } from '@shared/share';
 import { createShare, resolveShare } from './share-service';
@@ -214,8 +215,8 @@ function transferIndicator(): TransferIndicator {
 }
 
 const publisher = new Publisher({
-  library: async () => ({ ...(await libraryState()), files: [] }),
-  files: async () => (await libraryState()).files,
+  library: libraryState,
+  files: libraryFiles,
   robot: offloadStatus,
   usb: usbStatus,
   imports: importStatus,
@@ -347,7 +348,7 @@ const handlers: DiagnosticsApi = {
     return signalLogs(await loadSettings());
   },
   async deleteLog(id) {
-    return deleteLog(await loadSettings(), String(id));
+    return deleteLog(await loadSettings(), String(id)).finally(() => dispatch({ type: 'changed', store: 'local' }));
   },
   async openSignalLog(id) {
     return openSignalLog(await loadSettings(), id);
@@ -545,11 +546,12 @@ if (!app.requestSingleInstanceLock()) {
     // macOS takes the dock's icon from the app, not the window.
     if (devIcon && process.platform === 'darwin') app.dock?.setIcon(devIcon);
     createWindow();
+    // Before anything's looked for: it hears what's found.
+    await startLibrary().catch((error) => console.error(error));
     watchForRobot();
     upgradeStarters().catch((error) => console.error(error));
     watchOwlet();
     watchUsbDrives();
-    startLibrary();
     startCloudSync().catch((error) => console.error(error));
 
     // macOS: clicking the dock icon with no windows open makes one.

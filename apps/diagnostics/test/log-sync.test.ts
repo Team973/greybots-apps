@@ -9,11 +9,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { authorize, desktopClient } from '@main/log-library/oauth';
 import { Drive, DriveIndex, folderId, archiveFolders } from '@main/log-library/drive';
-import { runBatch, DriveError } from '@main/log-library/batch';
-import { LogFileError, addFile, checkName, publicEntry, receiveFile, targetPath } from '@main/log-library/files';
+import { runBatch as run, DriveError, type BatchOptions } from '@main/log-library/batch';
+import { LogFileError, addFile, checkName, publicEntry, receiveFile, targetPath, type RecordFile } from '@main/log-library/files';
 import { publishFile } from '@main/staged-file';
 import { normalizeSettings } from '@shared/settings';
 import { batchIndicator, groupInfo } from '@shared/log-library';
+
+// A push to Drive of every file in `records`.
+type Options = BatchOptions<RecordFile>;
+const runBatch = (
+  records: Map<string, RecordFile>,
+  signal: AbortSignal,
+  publish: Options['publish'],
+  log: Options['log'],
+  copy: Options['copy'],
+  uploadWorkers?: number,
+  watchWorkers?: Options['watchWorkers']
+) =>
+  run({ store: 'drive', direction: 'push', automatic: true, files: [...records.values()], signal, publish, log, copy, uploadWorkers, watchWorkers });
 
 const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const signal = new AbortController().signal;
@@ -237,24 +250,20 @@ test('Drive preserves archive paths across scans and reuses created folders for 
 
 test('a failed third upload distinguishes an isolated failure from a stopped queue and hides private data', async () => {
   const records = new Map();
-  for (let i = 1; i <= 5; i++) {
-    const f = addFile(records, 'local', 'logs/' + i + '.hoot', {
+  for (let i = 1; i <= 4; i++) {
+    addFile(records, 'local', 'logs/' + i + '.hoot', {
       hash: String(i),
       bytes: 100,
       name: 'private-' + i + '.hoot',
       robot: 'frc973',
       recorded: '2026-12-21'
     });
-    if (i === 5) f.drive = 'already';
   }
   for (const fatal of [true, false]) {
     const log: IoLogInput[] = [];
     let result!: TransferProgress;
     await runBatch(
       records,
-      'drive',
-      'push',
-      [...records.keys(), 'missing'],
       signal,
       (p) => (result = p),
       (x) => log.push(x),
@@ -270,8 +279,6 @@ test('a failed third upload distinguishes an isolated failure from a stopped que
     assert.equal(result.completed, fatal ? 2 : 3);
     assert.equal(result.failed, 1);
     assert.equal(result.status, fatal ? 'stopped' : 'completed');
-    assert.equal(result.skipped, 1);
-    assert.equal(result.unavailable, 1);
     assert.equal(result.total, 4);
     assert.doesNotMatch(JSON.stringify(log), /private|SECRET/);
     assert.match(log.find((x) => x.outcome === 'fail')!.message!, fatal ? /HTTP 429/ : /verification/);
@@ -308,13 +315,10 @@ test('stopping a Drive batch interrupts the active PUT without publishing or sta
   await assert.rejects(
     runBatch(
       records,
-      'drive',
-      'push',
-      undefined,
       controller.signal,
       (p) => (progress = p),
       () => {},
-      async () => drive.upload('root', file, name, 'frc973', 6, hash('abcdef'))
+      async () => { await drive.upload('root', file, name, 'frc973', 6, hash('abcdef')); }
     ),
     { name: 'AbortError' }
   );
@@ -368,9 +372,6 @@ test('Drive workers are bounded, claim each file once and expose separate progre
     let peak = 0;
     await runBatch(
       workerFiles(),
-      'drive',
-      'push',
-      undefined,
       signal,
       (p) => (progress = p),
       () => {},
@@ -401,9 +402,6 @@ test('a cancelled pool drains all in-flight workers and never claims the remaini
     settled = 0;
   const running = runBatch(
     workerFiles(),
-    'drive',
-    'push',
-    undefined,
     cancel.signal,
     (p) => (progress = p),
     () => {},
@@ -432,9 +430,6 @@ test('a global Drive error stops scheduling files and reports already running su
   let started = 0;
   await runBatch(
     workerFiles(),
-    'drive',
-    'push',
-    undefined,
     signal,
     (p) => (progress = p),
     () => {},
@@ -460,9 +455,6 @@ test('live worker changes fill free slots, drain excess workers and wait for lat
   const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
   const batch = runBatch(
     workerFiles(),
-    'drive',
-    'push',
-    undefined,
     signal,
     (p) => (progress = p),
     () => {},
@@ -526,20 +518,14 @@ test('redacted transfer export keeps typed operations and drops local paths and 
 
 test('an empty automatic batch reports up to date after a previous stop', async () => {
   let result!: TransferProgress;
-  const records = workerFiles();
-  for (const file of records.values()) file.drive = 'already';
   await runBatch(
-    records,
-    'drive',
-    'push',
-    undefined,
+    new Map(),
     signal,
     (p) => (result = p),
     () => {},
     async () => assert.fail('unexpected upload')
   );
   assert.equal(result.total, 0);
-  assert.equal(result.skipped, records.size);
   assert.equal(batchIndicator(result), 'complete');
 });
 

@@ -11,7 +11,10 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 
-import { libraryAction, libraryState } from '@main/log-library/service';
+import { ioLogSince } from '@main/io-log';
+import { saveHashes } from '@main/log-library/local-store';
+import { libraryAction, libraryFiles, libraryState } from '@main/log-library/service';
+import { sync } from '@main/sync/engine';
 import type { LibraryAction } from '@shared/log-library';
 
 const isLog = /\.(wpilog|hoot|dslog|dsevents)$/;
@@ -25,15 +28,21 @@ async function launch(home: string, pushTo: string) {
   const { open } = fs;
   nodeFs.createReadStream = ((...args: Parameters<typeof createReadStream>) => { count(args[0]); return createReadStream(...args); }) as typeof createReadStream;
   fs.open = (...args) => { if (args[1] === 'r') count(args[0]); return open.apply(fs, args); };
+  const settled = () => sync.until(() => sync.idle());
   const act = (action: LibraryAction) => libraryAction(action).then(() => '', (e: Error) => e.message);
   await act({ kind: 'refresh' });
+  await settled();
   const scanned = reads.splice(0).sort();
-  const state = await libraryState();
-  const rows = state.files.map((f) => `${f.name} ${f.bytes} ${[...f.copies].sort()}${f.older?.length ? ` older:${f.older}` : ''}`).sort();
-  const keys = state.files.filter((f) => f.name === pushTo).map((f) => f.key);
+  const files = libraryFiles();
+  const rows = files.map((f) => `${f.name} ${f.bytes} ${[...f.copies].sort()}${f.older?.length ? ` older:${f.older}` : ''}`).sort();
+  const keys = files.filter((f) => f.name === pushTo).map((f) => f.key);
   if (pushTo) await act({ kind: 'transfer', store: 'usb', direction: 'push', keys });
+  await settled();
+  await saveHashes();
+  const state = await libraryState();
   const failed = state.transfers.flatMap((p) => p.errors);
-  return { scanned, rows, failed, errors: { local: state.errors.local, usb: state.errors.usb } };
+  const mismatches = ioLogSince(0).entries.filter((e) => /checksum mismatch/.test(e.message ?? '')).length;
+  return { scanned, rows, failed, mismatches, errors: { local: state.errors.local, usb: state.errors.usb } };
 }
 
 if (process.env.HASHES_HOME) {
@@ -65,7 +74,7 @@ if (process.env.HASHES_HOME) {
     await fs.writeFile(join(onStick, b), 'log b');
     await fs.writeFile(join(onStick, c), 'log c');
     await fs.writeFile(join(stick, '.greybots-diagnostics-usb.json'), JSON.stringify({ id: 'stick-id-1' }));
-    await fs.writeFile(join(home, 'settings.json'), JSON.stringify({ dataDirectory: data, teamNumber: 973 }));
+    await fs.writeFile(join(home, 'settings.json'), JSON.stringify({ dataDirectory: data, teamNumber: 973, usbAutoImport: false }));
     await fs.writeFile(join(home, 'usb-folder.json'), JSON.stringify({ id: 'stick-id-1', path: stick, inside: '', push: false, directory: data }));
     const saved = async () => JSON.parse(await fs.readFile(join(data, 'index', 'hashes.json'), 'utf-8')) as { files: Record<string, { hash: string }> };
 
@@ -93,8 +102,8 @@ if (process.env.HASHES_HOME) {
     const { files } = await saved();
     assert.deepEqual(Object.keys(files).map((key) => basename(key)).sort(), [a, b, b, d], 'the deleted one is forgotten');
 
-    // A wrong hash: the copy fails, nothing's written, and the log is read
-    // again next time.
+    // A wrong hash: the copy fails and nothing's written, so the log is read
+    // again, and copied.
     const index = await saved();
     const key = Object.keys(index.files).find((k) => k.endsWith(d))!;
     const right = index.files[key].hash;
@@ -102,11 +111,9 @@ if (process.env.HASHES_HOME) {
     await fs.writeFile(join(data, 'index', 'hashes.json'), JSON.stringify(index));
     const wrong = relaunch(home, d);
     assert.deepEqual(wrong.scanned, []);
-    assert.match(wrong.failed.join(), /checksum mismatch/);
     const copies = async () => (await fs.readdir(join(home, 'STICK 1'), { recursive: true })).filter((p) => p.includes(d) || p.endsWith('.partial'));
-    assert.deepEqual(await copies(), []);
-    const after = relaunch(home, d);
-    assert.deepEqual([after.scanned, after.failed], [[d], []]);
+    assert.equal(wrong.mismatches, 1);
+    assert.deepEqual(wrong.failed, []);
     assert.equal((await saved()).files[key].hash, right);
     assert.equal((await copies()).length, 1);
 

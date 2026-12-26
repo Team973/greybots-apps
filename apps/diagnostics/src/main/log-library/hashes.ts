@@ -7,7 +7,7 @@
 // changes. This only decides what to copy: each copy is checked against its
 // hash as it's made, so a wrong one here fails a copy, and is forgotten.
 
-import { promises as fs } from 'node:fs';
+import { promises as fs, type Stats } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { digest } from './files';
 
@@ -29,6 +29,8 @@ export const usbPlace = (folderId: string) => `usb:${folderId}|`;
 // During a scan, saved this often: a first one can take minutes, and quitting
 // part way shouldn't mean starting over.
 const saveIntervalMs = 5000;
+
+const unplacedStamp = (stat: Stats) => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join('/');
 
 export class Hashes {
   // By place and path.
@@ -76,7 +78,7 @@ export class Hashes {
     if (!stat.isFile()) throw Error('Expected a regular file.');
     let hash: string;
     if (place === null) {
-      const stamp = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join('/');
+      const stamp = unplacedStamp(stat);
       const known = this.unplaced.get(path);
       hash = known?.stamp === stamp ? known.hash : await digest(path, signal);
       if (this.unplaced.size > 20000) this.unplaced.clear();
@@ -99,9 +101,35 @@ export class Hashes {
     return { name: basename(path), bytes: stat.size, hash, recorded: stat.mtime.toISOString() };
   }
 
-  // A scan of every place is starting.
-  startScan() {
-    this.seen.clear();
+  // A log's hash if it's known as it is now, without reading it.
+  known(path: string, place: string | null, inside: string, stat: Stats): string | undefined {
+    if (place === null) {
+      const known = this.unplaced.get(path);
+      return known?.stamp === unplacedStamp(stat) ? known.hash : undefined;
+    }
+    const key = place + inside;
+    this.keys.set(path, key);
+    this.seen.add(key);
+    const known = this.files.get(key);
+    return known && known.bytes === stat.size && known.modified === stat.mtimeMs ? known.hash : undefined;
+  }
+
+  // One just written, whose hash was checked as it was.
+  learned(path: string, place: string | null, inside: string, stat: Stats, hash: string) {
+    if (place === null) {
+      this.unplaced.set(path, { stamp: unplacedStamp(stat), hash });
+      return;
+    }
+    const key = place + inside;
+    this.keys.set(path, key);
+    this.seen.add(key);
+    this.files.set(key, { bytes: stat.size, modified: stat.mtimeMs, hash });
+    this.dirty = true;
+  }
+
+  // A scan of this place is starting.
+  startScan(place: string) {
+    for (const key of this.seen) if (key.startsWith(place)) this.seen.delete(key);
   }
 
   // All of a place has been scanned: what wasn't there is gone.

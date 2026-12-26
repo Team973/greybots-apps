@@ -1,7 +1,11 @@
+// Copies several files to or from one store, a few at a time, with their
+// progress for the window and each step in the transfer log. What to copy is
+// the planner's to say (sync/planner.ts).
+
 import { driveWorkerCount } from '@shared/settings';
 import type { ActiveFile, TransferProgress } from '@shared/log-library';
 import type { IoLogInput } from '@shared/io-log';
-import { LogFileError, type RecordFile } from './files';
+import { LogFileError } from './files';
 
 // Only report error codes from known sources. Never write raw network errors,
 // response bodies, user filenames, local paths or upload session URLs.
@@ -24,55 +28,46 @@ export function failureCode(error: unknown) {
   }
   return 'Operation failed';
 }
+// The next file may well be fine. Anything else (a full disk, a rate-limited
+// service) would fail for each of them.
+export const isFileFault = (error: unknown) =>
+  error instanceof LogFileError || ['ENOENT', 'EISDIR'].includes((error as NodeJS.ErrnoException)?.code ?? '');
 
 type Update = (bytes: number, stage?: string) => void;
-export async function runBatch(
-  records: Map<string, RecordFile>,
-  store: TransferProgress['store'],
-  direction: TransferProgress['direction'],
-  keys: string[] | undefined,
-  signal: AbortSignal,
-  publish: (progress: TransferProgress) => void,
-  log: (entry: IoLogInput) => void,
-  copy: (file: RecordFile, update: Update) => Promise<void>,
-  uploadWorkers = 1,
-  watchWorkers?: (resize: (count: number) => void) => () => void,
-  // Whether a log's still being written, so not to be pushed by itself:
-  // it would be again, slightly longer, each time. One selected is.
-  writing?: (file: RecordFile) => boolean
-) {
-  const source = direction === 'pull' ? store : 'local';
-  const target = direction === 'pull' ? 'local' : store;
-  const batch: RecordFile[] = [];
-  const shorterIn = (key: string) => !!keys && [...records.values()].some((f) => f.longer === key && f[source]);
-  let skipped = 0,
-    unavailable = 0,
-    held = 0;
-  for (const key of keys ? new Set(keys) : records.keys()) {
-    const file = records.get(key);
-    if (!file?.[source] || !file.bytes) {
-      // Selected as its longest version, which is already where it's going:
-      // the source only has a shorter one.
-      if (file?.[target] && shorterIn(file.key)) skipped++;
-      else if (keys) unavailable++;
-      continue;
-    }
-    // The start of a longer version that's there already, or on its way.
-    const longer = file.longer ? records.get(file.longer) : undefined;
-    if (file[target] || longer?.[target] || longer?.[source]) skipped++;
-    else if (!keys && direction === 'push' && writing?.(file)) held++;
-    else batch.push(file);
-  }
+export interface BatchOptions<T> {
+  store: TransferProgress['store'];
+  direction: TransferProgress['direction'];
+  automatic: boolean;
+  files: T[];
+  // Logs left out of it, and why.
+  skipped?: number;
+  unavailable?: number;
+  held?: number;
+  signal: AbortSignal;
+  publish(progress: TransferProgress): void;
+  log(entry: IoLogInput): void;
+  copy(file: T, update: Update): Promise<void>;
+  // Uploads at once, and to be told when that's changed.
+  uploadWorkers?: number;
+  watchWorkers?(resize: (count: number) => void): () => void;
+  // Whether a file's still to be copied, asked as it's about to be.
+  claim?(file: T): boolean;
+  // Whether to leave the rest for now: they're planned again.
+  yields?(): boolean;
+}
+
+export async function runBatch<T extends { name: string; bytes: number }>(options: BatchOptions<T>): Promise<TransferProgress> {
+  const { store, direction, automatic, files: batch, signal, publish, log, copy } = options;
   const p: TransferProgress = {
     store,
     direction,
-    automatic: !keys,
+    automatic,
     status: 'running',
     total: batch.length,
     completed: 0,
-    skipped,
-    unavailable,
-    held,
+    skipped: options.skipped ?? 0,
+    unavailable: options.unavailable ?? 0,
+    held: options.held ?? 0,
     failed: 0,
     errors: [],
     active: [],
@@ -82,7 +77,7 @@ export async function runBatch(
     updated: new Date().toISOString()
   };
   const uploading = store === 'drive' && direction === 'push';
-  let workers = uploading ? driveWorkerCount(uploadWorkers) : 1;
+  let workers = uploading ? driveWorkerCount(options.uploadWorkers) : 1;
   publish(p);
   const op = store + ' ' + direction;
   log({
@@ -90,15 +85,15 @@ export async function runBatch(
     op: op + ' queue',
     outcome: batch.length ? 'ok' : 'skip',
     message:
-      (keys ? 'manual' : 'automatic') +
+      (automatic ? 'automatic' : 'manual') +
       ', ' +
       batch.length +
       ' queued, ' +
-      skipped +
+      p.skipped +
       ' already present, ' +
-      unavailable +
+      p.unavailable +
       ' unavailable, ' +
-      (held ? held + ' still being written, ' : '') +
+      (p.held ? p.held + ' still being written, ' : '') +
       workers +
       ' worker(s)'
   });
@@ -106,14 +101,25 @@ export async function runBatch(
   // cancellation and stop scheduling new files on a batch-wide error.
   let nextIndex = 0;
   let halted = false;
-  const canStart = () => !signal.aborted && !halted && nextIndex < batch.length && p.active.length < workers;
+  let yielded = false;
+  const canStart = () => {
+    if (signal.aborted || halted || yielded || nextIndex >= batch.length || p.active.length >= workers) return false;
+    if (nextIndex > 0 && options.yields?.()) yielded = true;
+    return !yielded;
+  };
   async function worker() {
     // Reducing the limit retires excess workers at file boundaries.
     while (canStart()) {
       const i = nextIndex++;
       const f = batch[i];
+      if (options.claim && !options.claim(f)) {
+        p.skipped++;
+        p.total--;
+        continue;
+      }
       const active: ActiveFile = { index: i + 1, name: f.name, bytes: 0, size: f.bytes, stage: 'prepare' };
       p.active.push(active);
+      publish(p);
       const started = Date.now();
       const label = op + ' ' + (i + 1) + '/' + batch.length;
       log({ area: 'library', op: label, outcome: 'ok', message: 'started', bytes: f.bytes });
@@ -126,6 +132,7 @@ export async function runBatch(
           } else if (!next && active.stage === 'upload chunk') {
             log({ area: 'library', op: label, outcome: 'ok', message: 'chunk acknowledged', bytes });
           }
+          publish(p);
         });
         p.completed++;
         p.completedBytes += f.bytes;
@@ -153,14 +160,10 @@ export async function runBatch(
         });
         // Continue on file-specific failures. Don't hammer a full disk or a
         // rate-limited service with every remaining file in a large archive.
-        if (
-          !(e instanceof LogFileError) &&
-          !['ENOENT', 'EISDIR'].includes((e as NodeJS.ErrnoException).code ?? '')
-        ) {
-          halted = true;
-        }
+        if (!isFileFault(e)) halted = true;
       } finally {
         p.active.splice(p.active.indexOf(active), 1);
+        publish(p);
       }
     }
   }
@@ -171,8 +174,8 @@ export async function runBatch(
     while (canStart()) pending.push(worker());
   }
   const unsubscribe =
-    uploading && watchWorkers
-      ? watchWorkers((value) => {
+    uploading && options.watchWorkers
+      ? options.watchWorkers((value) => {
           const limit = driveWorkerCount(value);
           if (limit === workers || signal.aborted || halted) return;
           workers = limit;
@@ -187,9 +190,12 @@ export async function runBatch(
     signal.throwIfAborted();
   } finally {
     unsubscribe?.();
+    // What's left goes in the next batch, which counts it.
+    if (yielded) p.total = p.completed + p.failed;
     p.status = signal.aborted ? 'cancelled' : halted ? 'stopped' : 'completed';
     p.elapsedMs = Date.now() - p.started;
     p.updated = new Date().toISOString();
+    publish(p);
     log({
       area: 'library',
       op: op + ' ' + p.status,
@@ -198,4 +204,5 @@ export async function runBatch(
         p.completed + ' published, ' + p.failed + ' failed, ' + (p.total - p.completed - p.failed) + ' remaining'
     });
   }
+  return p;
 }

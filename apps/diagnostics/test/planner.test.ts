@@ -258,6 +258,14 @@ test('what was found out before a store went, or missed what changed meanwhile, 
   world.do({ type: 'listed', store: 'local', generation: world.state.stores.local.generation, copies: [], at: t0 });
   world.list('drive', [copy('drive', 'abc')]);
   assert.deepEqual(world.copies(), []);
+  // One that's changed can't be relied on until it's been listed again, nor
+  // if it changed again meanwhile.
+  world.do({ type: 'copyGone', id: `local|local/${name}` }, { type: 'changed', store: 'local' }, { type: 'listing', store: 'local' });
+  assert.deepEqual([world.copies(), world.held()], [[], ['checking']]);
+  world.do({ type: 'changed', store: 'local' }, { type: 'listed', store: 'local', generation: world.state.stores.local.generation, copies: [], at: t0 });
+  assert.deepEqual(world.kinds(), ['list local']);
+  world.list('local', []);
+  assert.deepEqual(world.kinds(), ['copy drive>local']);
 });
 
 // Random worlds, with the plan carried out as the workers would, a step at a

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { importLogs } from '@main/import/importer';
 import { copyLogsToDrive, estimateFileBytes, exportFolderIn } from '@main/usb/copy-to-drive';
-import { addSeen, loadSeen, seenKey, storedKey, storedLogs } from '@main/usb/seen';
+import { addSeen, loadSeen, seenKey } from '@main/usb/seen';
 import type { SignalLogFile } from '@shared/ipc';
 import { parseLogName } from '@shared/offload';
 import { logPathSegments } from '@shared/storage-layout';
@@ -120,13 +120,33 @@ async function copyAndImport() {
     const alone = await importLogs(join(root, 'alone'), [found[1]], { fallbackTeam: 254, onProgress: () => {} });
     assert.equal(alone.files[0].teamFrom, 'assumed');
 
-    // Logs already in storage, by name and size wherever they're filed:
-    // what a drive's import skips.
-    const stored = await storedLogs(there);
-    assert.ok(stored.has(storedKey(wpilog, files[0].body.length)), 'a log here');
-    assert.ok(stored.has(storedKey(wpilog.toUpperCase(), files[0].body.length)), 'any case');
-    assert.ok(!stored.has(storedKey(wpilog, files[0].body.length + 1)), 'a different size is a different log');
-    assert.equal((await storedLogs(join(root, 'nowhere'))).size, 0);
+    // The same one again is skipped. A different log of the same name and
+    // size is left alone, and so is one with a different start.
+    const one = found[0];
+    const [body, target] = [files[0].body, join(there, ...files[0].path.split('/'))];
+    const importOne = async (contents: string | Buffer) => {
+      await fs.writeFile(one, contents);
+      const { files: [file] } = await importLogs(there, [one], { fallbackTeam: 254, onProgress: () => {}, pathBase: drive });
+      return [file.outcome, !!file.grew, (await fs.readFile(target)).equals(Buffer.from(contents))];
+    };
+    assert.deepEqual(await importOne(body), ['already-here', false, true]);
+    const other = Buffer.from(body);
+    other[0] ^= 1;
+    assert.deepEqual(await importOne(other), ['conflict', false, false]);
+    assert.deepEqual(await importOne(Buffer.concat([other, Buffer.from('more')])), ['conflict', false, false]);
+    // A longer version of the one here replaces it, and not the other way.
+    const longer = Buffer.concat([Buffer.from(body), Buffer.from('more')]);
+    assert.deepEqual(await importOne(longer), ['copied', true, true]);
+    assert.deepEqual(await importOne(body), ['already-here', false, false]);
+    assert.ok((await fs.readFile(target)).equals(longer));
+    await fs.writeFile(target, body);
+    await fs.writeFile(one, body);
+    // Stopped: what hadn't been read is left.
+    const stop = new AbortController();
+    const stopped = await importLogs(join(root, 'stopped'), found, {
+      fallbackTeam: 254, pathBase: drive, signal: stop.signal, onProgress: ({ filesDone }) => { if (filesDone === 1) stop.abort(); }
+    });
+    assert.deepEqual(stopped.files.map((f) => f.outcome), ['copied']);
 
     // What was seen on drives is remembered.
     await addSeen(there, [seenKey('A\\b.wpilog', 5), seenKey('c.hoot', 6)]);

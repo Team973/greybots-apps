@@ -32,6 +32,8 @@ export interface LogEntry {
   // When it was last fetched, if the robot is still writing it.
   live?: string;
   hash?: string;
+  // Why it isn't being copied to a store that should have it, by store.
+  waiting?: Partial<Record<Source, string>>;
 }
 export type TransferIndicator = 'idle' | 'running' | 'complete' | 'attention' | 'cancelled';
 export const transferIcons: Record<TransferIndicator, string> = {
@@ -89,7 +91,9 @@ export interface LibraryState {
   checked: Partial<Record<Source, string>>;
 }
 export type LibraryAction =
-  | { kind: 'signIn' | 'signOut' | 'usbFolder' | 'open' | 'refresh' | 'cancel' }
+  | { kind: 'signIn' | 'signOut' | 'usbFolder' | 'open' | 'refresh' }
+  // One store's transfers, or everything that's going.
+  | { kind: 'cancel'; store?: Destination }
   | { kind: 'folder'; value: string }
   | { kind: 'option'; key: keyof StoreOptions; value: boolean }
   | { kind: 'transfer'; store: Destination; direction: 'pull' | 'push'; keys: string[] };

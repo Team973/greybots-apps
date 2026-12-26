@@ -27,6 +27,7 @@ import { offloadLogs, type MatchDone, type OffloadIo, type OffloadResult } from 
 import { connectToRobot, LocalReader, SftpReader, type FoundFile } from './offload/readers';
 import { LiveWatch, listLogs, liveIn, markLive, stampOf } from './offload/live-logs';
 import { fetchRefusal, pauseRefusal, pauseRobotCode, resumeRobotCode } from './offload/turbo';
+import { dispatch, sync } from './sync/engine';
 import { stateChanged, watched } from './sync/publisher';
 import { afterMatchDownloaded, afterNewLogs, logIdsNow } from './reports';
 import { loadSettings } from './settings-store';
@@ -77,12 +78,24 @@ const status = watched<OffloadStatus>('robot', {
 // there.
 function setRobotHost(host: string | null) {
   if (host !== status.robotHost) status.controller = null;
-  if (!host) robotListing = null;
-  if (status.robotHost === host) return;
-  status.robotHost = host;
-  stateChanged('robot', true);
-  stateChanged('library', true);
+  if (status.robotHost !== host) {
+    status.robotHost = host;
+    robotChanged();
+  }
 }
+
+// Tells the sync whether the robot's here, unless it's been left out of the
+// library (then its logs only come when asked for).
+let reported: string | null = null;
+function robotChanged() {
+  const host = useRobot ? status.robotHost : null;
+  if (host === reported) return;
+  if (reported) dispatch({ type: 'gone', store: 'robot', at: Date.now() });
+  if (host) dispatch({ type: 'connected', store: 'robot', at: Date.now() });
+  reported = host;
+  stateChanged('robot', true);
+}
+let useRobot = true;
 
 // Logs in to the robot at `host`, whichever controller it is, and notes
 // which for the window.
@@ -99,44 +112,41 @@ const liveWatch = new LiveWatch();
 // the robot connected, as it was then. Only what isn't is fetched while it
 // stays connected, so a log deleted here doesn't come straight back.
 const dealtWith = new Map<string, string>();
-// Those fetched, by where they are here: when each was last fetched. Kept in
-// the index too, for the next launch.
-let live: { directory: string; logs: Map<string, string> } = { directory: '', logs: new Map() };
 let lastCheck = 0;
 let checking = false;
 let goneSince: number | null = Date.now();
 
-// When a log here was last fetched, if the robot was still writing it.
-export const liveLogFetched = (localPath: string): string | undefined => live.logs.get(localPath);
-
-// Called when logs have come in, or finished: they can be pushed on.
-let logsReady = () => {};
-export function onLogsReady(listener: () => void) {
-  logsReady = listener;
-}
-
-// The robot's logs when last listed, until it goes: for the library, which
-// needn't log in again each time it syncs.
-let robotListing: { files: FoundFile[]; at: string } | null = null;
-export const lastRobotListing = () => robotListing;
-
-function keepListing(files: FoundFile[]) {
-  robotListing = {
-    files: files.filter((file) => clearableExtensions.includes(extname(file.name).toLowerCase())),
-    at: new Date().toISOString()
-  };
-  status.scannedAt = robotListing.at;
+// All of the robot's logs, as they are now, and which it's still writing.
+function report(settings: Settings, generation: number, files: FoundFile[], writing: Set<string>) {
+  const at = Date.now();
+  const robot = robotFolderName(settings);
+  dispatch({ type: 'writing', paths: writing }, {
+    type: 'listed', store: 'robot', generation, at,
+    copies: files.filter((file) => clearableExtensions.includes(extname(file.name).toLowerCase())).map((file) => ({
+      store: 'robot', ref: file.path, name: file.name, bytes: file.size, robot,
+      modified: file.modified.toISOString(), recorded: file.modified.toISOString()
+    }))
+  });
+  status.scannedAt = new Date(at).toISOString();
 }
 
 // Lists them now.
 export async function listRobotLogs(settings: Settings, host: string) {
-  const { reader, profile } = await logInToRobot(settings, host);
+  const { generation } = sync.state.stores.robot;
+  dispatch({ type: 'listing', store: 'robot' });
   try {
-    const files = await listLogs(reader, profile.logDirectories);
-    keepListing(files);
-    return { files, profile };
-  } finally {
-    reader.close();
+    const { reader, profile } = await logInToRobot(settings, host);
+    try {
+      const files = await listLogs(reader, profile.logDirectories);
+      const writing = liveWatch.look(files, profile.logDirectories);
+      report(settings, generation, files, writing);
+      return { files, writing };
+    } finally {
+      reader.close();
+    }
+  } catch (error) {
+    dispatch({ type: 'listFailed', store: 'robot', generation, message: (error as Error).message });
+    throw error;
   }
 }
 
@@ -147,25 +157,24 @@ async function noteLive(directory: string, robot: string, paths: Set<string>, co
     writer.changed();
     await writer.flush();
   }
-  live = { directory, logs: liveIn(index) };
-  stateChanged('files');
+  // Unless the data folder's been changed meanwhile.
+  if (directory === dataDirectory(await loadSettings())) dispatch({ type: 'live', logs: liveIn(index) });
   return finished;
 }
 
 // While the robot stays connected: fetches the logs that have finished
 // since, unless it's being driven, and notes those still being written.
 export async function checkFinished(settings: Settings, host: string, whyNot = fetchRefusal) {
-  if (checking || status.running || status.clearing || (!status.autoOffload && !live.logs.size)) return;
+  if (checking || status.running || status.clearing || (!status.autoOffload && !sync.state.robot.live.size)) return;
   checking = true;
   try {
-    const { files, profile } = await listRobotLogs(settings, host);
+    const { files, writing } = await listRobotLogs(settings, host);
     // A download started meanwhile does all this itself.
     if (status.running) return;
     if (!status.autoOffload) status.waiting = '';
-    const writing = liveWatch.look(files, profile.logDirectories);
     const wanted = files.filter((file) => !writing.has(file.path) && !isUnnamedLog(file.name) && dealtWith.get(file.path) !== stampOf(file));
     const more = new Set(wanted.map((file) => file.path));
-    const finished = await noteLive(dataDirectory(settings), robotFolderName(settings), writing, true, more);
+    await noteLive(dataDirectory(settings), robotFolderName(settings), writing, true, more);
     if (wanted.length && status.autoOffload) {
       const refusal = await whyNot(host);
       if (refusal !== status.waiting && refusal) {
@@ -177,7 +186,6 @@ export async function checkFinished(settings: Settings, host: string, whyNot = f
         return;
       }
     }
-    if (finished) logsReady();
   } finally {
     checking = false;
     lastCheck = Date.now();
@@ -309,6 +317,7 @@ export async function runOffload(automatic: boolean, host?: string | null, turbo
   if (status.running) return 'A download is already running.';
   if (turbo && automatic) turbo = false;
   status.running = true;
+  dispatch({ type: 'downloading', on: true });
   status.runStartedAt = new Date().toISOString();
   status.runAutomatic = automatic;
   status.stage = 'connecting';
@@ -430,12 +439,12 @@ export async function runOffload(automatic: boolean, host?: string | null, turbo
         const result = await offloadLogs(directory, job, onProgress, new Date(), store);
         addResult(summary, result, changed);
         // Before this download is over, so none is pushed as if finished.
-        markLive(store.index, robot, liveWatch.look(listed, loggedIn.profile.logDirectories), !result.interrupted);
-        live = { directory, logs: liveIn(store.index) };
-        stateChanged('files');
+        const writing = liveWatch.look(listed, loggedIn.profile.logDirectories);
+        markLive(store.index, robot, writing, !result.interrupted);
+        dispatch({ type: 'live', logs: liveIn(store.index) });
         store.writer.changed();
         if (!result.interrupted) {
-          keepListing(listed);
+          report(settings, sync.state.stores.robot.generation, listed, writing);
           status.waiting = '';
           for (const file of listed) if (!only || only.has(file.path)) dealtWith.set(file.path, stampOf(file));
         }
@@ -489,7 +498,7 @@ export async function runOffload(automatic: boolean, host?: string | null, turbo
     status.jobs = [];
     status.running = false;
     lastCheck = Date.now();
-    logsReady();
+    dispatch({ type: 'changed', store: 'local' }, { type: 'downloading', on: false });
     // The robot went away: it's looked for again, and a download starts by
     // itself when it's back (with automatic download on).
     if (summary.interrupted) setRobotHost(null);
@@ -504,13 +513,14 @@ export async function runOffload(automatic: boolean, host?: string | null, turbo
 // as this computer can tell. If it comes back with more, that's fetched and
 // pushed then.
 export async function settleLive() {
-  await noteLive(live.directory, '', new Set(), true);
-  logsReady();
+  await noteLive(dataDirectory(await loadSettings()), '', new Set(), true);
 }
 
 // Whether logs are fetched without being asked for.
 export function watchSettings(settings: Settings) {
   status.autoOffload = settings.robotLibrary && settings.autoOffload;
+  useRobot = settings.robotLibrary;
+  robotChanged();
 }
 
 // Looks for the robot every few seconds and, when it appears and automatic
@@ -522,8 +532,6 @@ export function watchForRobot() {
     const settings = await loadSettings();
     watchSettings(settings);
     if (status.running) return;
-    const directory = dataDirectory(settings);
-    if (live.directory !== directory) live = { directory, logs: liveIn(await loadIndex(directory)) };
 
     const host = await findRobot(settings);
     const appeared = host !== null && status.robotHost === null;
@@ -536,7 +544,7 @@ export function watchForRobot() {
       liveWatch.reset();
       dealtWith.clear();
       status.waiting = '';
-      if (live.logs.size && !status.running && Date.now() - goneSince >= goneMs) await settleLive();
+      if (sync.state.robot.live.size && !status.running && Date.now() - goneSince >= goneMs) await settleLive();
     }
     if (appeared && status.autoOffload) await runOffload(true, host);
     else if (host && Date.now() - lastCheck >= checkIntervalMs) await checkFinished(settings, host);

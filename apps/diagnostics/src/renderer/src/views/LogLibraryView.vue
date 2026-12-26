@@ -36,27 +36,31 @@ const stores = [
   { id: 'usb', name: 'USB', icon: 'M6 9h12v10l-3 3H9l-3-3Z M8 9V2h8v7 M11 5v1m2-1v1' }
 ] as const;
 const destinations: Destination[] = ['drive', 'usb'];
-const enabled = (id: Source) => id === 'local' || !!state.value?.options[id];
+const enabled = (id: Source) => id === 'local' || isOn(id);
 const sources = computed(() => stores.filter((s) => enabled(s.id)));
-const busy = computed(() => stopping.value || working.value || !!state.value?.busy);
+// Something this page asked for is under way. What the sync's doing by
+// itself holds nothing up.
+const busy = computed(() => working.value);
 const driveTransfer = computed(() => {
   const activity = state.value?.driveActivity;
   return activity === 'push' || activity === 'pull' ? activity : undefined;
 });
-function locked(key: keyof StoreOptions) {
-  return busy.value && (stopping.value || !state.value?.driveActivity || !state.value.options[key]);
-}
-// A stop must bypass the pending action's busy flag without clearing it.
-async function interrupt(action: LibraryAction) {
+const message = (e: unknown) => String(e).replace(/^.*?Error: (?:Error: )?/, '');
+// Signing in or checking a Drive folder, which can be cancelled.
+const asking = ref(false);
+const cancel = (store?: Destination) =>
+  api
+    .libraryAction({ kind: 'cancel', store })
+    .catch((e) => {
+      error.value = message(e);
+    })
+    .finally(() => store || (asking.value = false));
+// Stopped by turning its direction off, since it'd only start again.
+async function stop(p: TransferProgress) {
   stopping.value = true;
-  try {
-    await api.libraryAction(action);
-  } catch (e) {
-    error.value = String(e).replace(/^.*?Error: (?:Error: )?/, '');
-  } finally {
-    await read();
-    stopping.value = false;
-  }
+  await cancel(p.store);
+  await store.load();
+  stopping.value = false;
 }
 const search = ref(''),
   year = ref(''),
@@ -134,9 +138,20 @@ function presence(files: LogEntry[], id: Source) {
       ? id === 'robot'
         ? '≈'
         : '✓'
-      : '—'
+      : files[0].waiting?.[id]
+        ? '⋯'
+        : '—'
     : (n === files.length ? '✓ ' : '') + n + ' / ' + files.length;
 }
+// Why it isn't in a store yet, for that store's column.
+const waitingFor = (files: LogEntry[], id: Source) => [...new Set(files.flatMap((f) => f.waiting?.[id] ?? []))].join(' ');
+// And in words below the file, but not what's only waiting for something to
+// be plugged in, which would be every log.
+const waitingNote = (f: LogEntry) =>
+  sources.value
+    .filter((s) => f.waiting?.[s.id] && state.value?.checked[s.id] && !(f.live && s.id !== 'local'))
+    .map((s) => (s.id === 'local' ? 'This computer' : s.name) + ': ' + f.waiting![s.id])
+    .join(' ');
 // This computer has none of it, or only a shorter version.
 const downloadable = (f: LogEntry) =>
   !f.copies.includes('local') &&
@@ -176,16 +191,16 @@ watch(state, () => {
 });
 async function act(action: LibraryAction) {
   working.value = true;
+  asking.value = action.kind === 'signIn' || action.kind === 'folder';
   error.value = '';
   try {
     await api.libraryAction(action);
     if (action.kind === 'folder') editing.value = false;
-    if (action.kind === 'option') await store.load();
     if (action.kind === 'transfer') selected.value.clear();
   } catch (e) {
-    error.value = String(e).replace(/^.*?Error: (?:Error: )?/, '');
+    error.value = message(e);
   } finally {
-    working.value = false;
+    working.value = asking.value = false;
     await read();
   }
 }
@@ -193,11 +208,28 @@ onMounted(async () => {
   await store.load();
   await read();
   if (!mounted) return;
-  if (!busy.value) await act({ kind: 'open' });
+  await act({ kind: 'open' });
 });
 onUnmounted(() => {
   mounted = false;
 });
+// Switches someone's just clicked: shown as they'll be, and put back if that
+// couldn't be saved.
+const clicked = ref<Partial<StoreOptions>>({});
+const isOn = (key: keyof StoreOptions) => clicked.value[key] ?? !!state.value?.options[key];
+async function flip(key: keyof StoreOptions, value: boolean) {
+  clicked.value[key] = value;
+  error.value = '';
+  try {
+    await api.libraryAction({ kind: 'option', key, value });
+    await store.load();
+  } catch (e) {
+    error.value = message(e);
+  } finally {
+    await read();
+    delete clicked.value[key];
+  }
+}
 function option(key: keyof StoreOptions, value: boolean) {
   if (value && ['drivePull', 'drivePush'].includes(key)) {
     const target =
@@ -206,20 +238,18 @@ function option(key: keyof StoreOptions, value: boolean) {
         : 'Back up all local logs to the selected Google Drive folder';
     if (!confirm(target + ' automatically, including future logs?')) return;
   }
-  if (busy.value && !value) return interrupt({ kind: 'option', key, value });
-  return act({ kind: 'option', key, value });
+  return flip(key, value);
 }
-// Push to USB needs a folder, chosen each session: asked for here rather
-// than leaving the box greyed out.
+// Push to USB needs a folder: asked for here rather than leaving the box
+// greyed out.
 async function usbPush(value: boolean) {
   if (value && !state.value?.usbFolder) {
     await changeUsb({ kind: 'usbFolder' });
     if (!state.value?.usbFolder) return;
   }
   if (value && !confirm('Back up all local logs to the selected USB folder automatically, including future logs, whenever this USB drive is plugged in?')) return;
-  return changeUsb({ kind: 'option', key: 'usbPush', value });
+  return flip('usbPush', value);
 }
-// Not held up by a check of the logs, which can take minutes.
 const usbChanging = ref(false);
 async function changeUsb(action: LibraryAction) {
   usbChanging.value = true;
@@ -227,7 +257,7 @@ async function changeUsb(action: LibraryAction) {
   try {
     await api.libraryAction(action);
   } catch (e) {
-    error.value = String(e).replace(/^.*?Error: (?:Error: )?/, '');
+    error.value = message(e);
   } finally {
     await read();
     usbChanging.value = false;
@@ -359,7 +389,6 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             type="checkbox"
             role="switch"
             :aria-label="'Enable ' + s.name"
-            :disabled="s.id === 'drive' ? locked('drive') : busy"
             :checked="enabled(s.id)"
             @click.prevent="
               s.id === 'drive' && !state.account ? (active = 'drive') : option(s.id, !enabled(s.id))
@@ -371,15 +400,15 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             <label v-if="s.id === 'drive'"
               ><input
                 type="checkbox"
-                :disabled="locked('drivePull') || !enabled(s.id) || !state.folder"
-                :checked="state.options.drivePull"
-                @click.prevent="option('drivePull', !state.options.drivePull)"
+                :disabled="!enabled(s.id) || !state.folder"
+                :checked="isOn('drivePull')"
+                @click.prevent="option('drivePull', !isOn('drivePull'))"
               />↓ Pull</label
             >
             <label v-else-if="s.id === 'robot'"
               ><input
                 type="checkbox"
-                :disabled="busy || !enabled(s.id)"
+                :disabled="!enabled(s.id)"
                 :checked="store.settings.autoOffload"
                 @change="store.save({ ...store.settings, autoOffload: !store.settings.autoOffload })"
               />↓ Pull</label
@@ -387,7 +416,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             <label v-else
               ><input
                 type="checkbox"
-                :disabled="busy || !enabled(s.id)"
+                :disabled="!enabled(s.id)"
                 :checked="store.settings.usbAutoImport"
                 @change="store.save({ ...store.settings, usbAutoImport: !store.settings.usbAutoImport })"
               />↓ Pull</label
@@ -395,9 +424,9 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             <label v-if="s.id === 'drive'"
               ><input
                 type="checkbox"
-                :disabled="locked('drivePush') || !enabled(s.id) || !state.writable"
-                :checked="state.options.drivePush"
-                @click.prevent="option('drivePush', !state.options.drivePush)"
+                :disabled="!enabled(s.id) || !state.writable"
+                :checked="isOn('drivePush')"
+                @click.prevent="option('drivePush', !isOn('drivePush'))"
               />↑ Push</label
             >
             <label v-if="s.id === 'usb'"
@@ -405,8 +434,8 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
                 type="checkbox"
                 :disabled="usbChanging || !enabled(s.id)"
                 :title="state.usbFolder ? '' : 'Asks for a USB folder first'"
-                :checked="state.options.usbPush"
-                @click.prevent="usbPush(!state.options.usbPush)"
+                :checked="isOn('usbPush')"
+                @click.prevent="usbPush(!isOn('usbPush'))"
               />↑ Push</label
             >
           </template>
@@ -431,7 +460,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
                 >Upload workers
                 <select
                   :value="store.settings.driveUploadWorkers"
-                  :disabled="savingWorkers || stopping"
+                  :disabled="savingWorkers"
                   @change="setWorkers"
                 >
                   <option v-for="n in maxDriveWorkers" :key="n" :value="n">{{ n }}</option>
@@ -487,9 +516,9 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
               <p>{{ state.usbFolder || 'Detected USB drives' }}</p>
             </div>
             <div>
-              Pull imports logs on connection. Choose a USB root to sync its logs and GreybotsDiagnostics-logs
-              folders. Push writes to GreybotsDiagnostics-logs. Both carry on when the same drive is plugged
-              back in.
+              Pull imports new logs from any USB drive that's plugged in, from its logs and
+              GreybotsDiagnostics-logs folders. Push copies logs here to GreybotsDiagnostics-logs in the folder
+              you choose, and carries on when the same drive is plugged back in.
             </div>
             <button :disabled="usbChanging" @click="changeUsb({ kind: 'usbFolder' })">Configure USB folder</button></template
           >
@@ -514,18 +543,8 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           <h2>Log Library</h2>
           <small>{{ countFiles(visible.length) }} · {{ sum(visible.map((r) => r.file)) }}</small>
         </div>
-        <button
-          v-if="driveTransfer"
-          class="gl-stop"
-          :disabled="stopping"
-          @click="
-            interrupt({ kind: 'option', key: driveTransfer === 'push' ? 'drivePush' : 'drivePull', value: false })
-          "
-        >
-          {{ stopping ? 'Stopping…' : driveTransfer === 'push' ? 'Stop upload' : 'Stop download' }}
-        </button>
-        <button v-else-if="busy" :disabled="stopping" @click="interrupt({ kind: 'cancel' })">Cancel</button>
-        <button v-else @click="act({ kind: 'refresh' })">↻ Refresh</button>
+        <button v-if="asking" @click="cancel()">Cancel</button>
+        <button v-else :disabled="busy" @click="act({ kind: 'refresh' })">↻ Refresh</button>
         <div class="gl-tabs">
           <button
             v-for="tab in ['Matches', 'Files'] as const"
@@ -541,12 +560,6 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
         <div class="gl-progress-heading">
           <strong role="status">{{ state.busy || (robotSync?.running ? 'Fetching from the robot' : 'Recent transfers') }}</strong>
           <button @click="router.push('/debug?area=library')">View transfer log</button>
-        </div>
-        <div
-          v-if="driveTransfer && (driveTransfer === 'push' ? state.options.drivePush : state.options.drivePull)"
-        >
-          Stopping also turns off automatic {{ driveTransfer === 'push' ? 'Push' : 'Pull' }} until you turn it back
-          on.
         </div>
         <div v-if="robotSync?.waiting && enabled('robot')" id="gl-robot-waiting">
           Finished logs are waiting on the robot: {{ robotSync.waiting }}. They're fetched once that changes.
@@ -587,7 +600,16 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
                       : p.status
             }}
           </strong>
-          <span v-if="p.status !== 'running'">{{ transferTimes(p) }}</span>
+          <button
+            v-if="p.status === 'running'"
+            class="gl-stop"
+            :disabled="stopping"
+            :title="p.automatic ? `Also turns off automatic ${p.direction === 'push' ? 'Push' : 'Pull'} until you turn it back on.` : ''"
+            @click="stop(p)"
+          >
+            {{ stopping ? 'Stopping…' : p.direction === 'push' ? 'Stop upload' : 'Stop download' }}
+          </button>
+          <span v-else>{{ transferTimes(p) }}</span>
           <span v-if="transferRate(p)"> · {{ transferRate(p) }}</span>
           <div v-for="file in p.active" :key="file.index" class="gl-current-file">
             File {{ file.index }} of {{ p.total }} · {{ file.name }} · {{ file.stage }} ·
@@ -650,7 +672,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
         </select>
       </div>
       <div id="gl-legend">
-        <span>✓ Present</span><span>— Absent</span><span>◐ Shorter version only</span><span>≈ Robot listing by name and size</span
+        <span>✓ Present</span><span>— Absent</span><span>◐ Shorter version only</span><span>⋯ Waiting: point at it for why</span><span>≈ Robot listing by name and size</span
         ><span>? Unavailable</span> <button @click="reset">Clear filters</button>
       </div>
       <div class="gl-foot" v-if="picked.length">
@@ -672,7 +694,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
         <button @click="selected.clear()">Clear selection</button>
       </div>
       <div v-if="!visible.length" class="warning">
-        {{ busy ? 'Reading inventory…' : 'No logs match. Check your stores and filters or import logs.' }}
+        {{ busy || state.busy ? 'Reading inventory…' : 'No logs match. Check your stores and filters or import logs.' }}
       </div>
       <template v-for="[title, matches] in groups" :key="title">
         <button class="gl-event" :aria-expanded="!folded.has(title)" @click="toggle(folded, title)">
@@ -706,7 +728,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
               </div>
               <span class="gl-size">{{ sum(m.files) }}</span>
               <div class="gl-copies">
-                <div v-for="s in sources" :key="s.id" class="gl-copy">
+                <div v-for="s in sources" :key="s.id" class="gl-copy" :title="waitingFor(m.files, s.id)">
                   <small>{{ s.name }}</small
                   ><strong
                     :class="{ verified: state.checked[s.id] && m.files.every((f) => f.copies.includes(s.id)) }"
@@ -737,10 +759,11 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
                     >Still being written · last fetched {{ formatWhen(f.live) }}
                     <button :disabled="busy || !state.robotHost" @click="fetchAgain">Fetch again</button></small
                   >
+                  <small v-if="waitingNote(f)" class="partial gl-live">{{ waitingNote(f) }}</small>
                 </div>
                 <span class="gl-size">{{ formatBytes(f.bytes) }}</span>
                 <div class="gl-copies">
-                  <div v-for="s in sources" :key="s.id" class="gl-copy">
+                  <div v-for="s in sources" :key="s.id" class="gl-copy" :title="waitingFor([f], s.id)">
                     <small>{{ s.name }}</small
                     ><strong :class="{ verified: state.checked[s.id] && f.copies.includes(s.id) }">{{
                       presence([f], s.id)

@@ -15,6 +15,8 @@ export interface ImportedFile {
   team: number;
   teamFrom: TeamSource;
   outcome: 'copied' | 'already-here' | 'conflict' | 'error';
+  // It took the place of a shorter version of itself.
+  grew?: boolean;
   message: string;
 }
 

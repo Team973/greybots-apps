@@ -9,13 +9,12 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 
 import { nothingListening } from '@main/connection-check';
-import { runBatch } from '@main/log-library/batch';
-import type { RecordFile } from '@main/log-library/files';
-import { checkFinished, lastRobotListing, liveLogFetched, offloadStatus, onLogsReady, runOffload, settleLive, watchSettings } from '@main/offload-service';
+import { checkFinished, offloadStatus, runOffload, settleLive, watchSettings } from '@main/offload-service';
 import { LiveWatch, settledMs } from '@main/offload/live-logs';
 import { SftpReader, type FoundFile } from '@main/offload/readers';
 import { fetchRefusal } from '@main/offload/turbo';
 import { loadSettings } from '@main/settings-store';
+import { dispatch, sync } from '@main/sync/engine';
 import { systemcoreControlWord } from '@shared/turbo';
 
 const root = '/home/systemcore/logs';
@@ -58,19 +57,6 @@ test("a SystemCore's control word, and when logs may be fetched unasked", async 
   assert.equal(await fetchRefusal('robot', async () => null, port(false, nothingListening)), '', 'no robot code');
 });
 
-test('a log still being written is not pushed by itself, but is when selected', async () => {
-  const records = new Map(['done', 'writing'].map((key) => [key, { key, name: key, bytes: 1, robot: '', recorded: '', copies: [], local: key } as RecordFile]));
-  const push = async (keys?: string[]) => {
-    const copied: string[] = [];
-    let held = 0;
-    await runBatch(records, 'drive', 'push', keys, new AbortController().signal, (p) => { held = p.held; }, () => {},
-      async (f) => { copied.push(f.key); }, 1, undefined, (f) => f.key === 'writing');
-    return { copied, held };
-  };
-  assert.deepEqual(await push(), { copied: ['done'], held: 1 });
-  assert.deepEqual(await push(['writing']), { copied: ['writing'], held: 0 });
-});
-
 test('while connected, only finished logs are fetched; the last is settled when the robot goes', async (t) => {
   const home = app.getPath('userData');
   t.after(() => fs.rm(home, { recursive: true, force: true }));
@@ -93,18 +79,16 @@ test('while connected, only finished logs are fetched; the last is settled when 
   // simulator on this computer could answer.
   let refusal = '';
   const look = () => checkFinished(settings, host, async () => refusal);
-  let ready = 0;
-  onLogsReady(() => { ready += 1; assert.equal(offloadStatus().running, false); });
+  dispatch({ type: 'connected', store: 'robot', at: Date.now() });
   const [first, second] = files.map((f) => f.path);
   const here = (path: string) => fs.readdir(data, { recursive: true }).then((all) => all.find((p) => p.endsWith(posix.basename(path))));
-  const isLive = async (path: string) => !!liveLogFetched((await here(path))!.split('\\').join('/'));
+  const isLive = async (path: string) => sync.state.robot.live.has((await here(path))!.split('\\').join('/'));
 
   // On connecting, everything's fetched.
   await runOffload(true, host);
   assert.deepEqual(offloadStatus().lastRun?.errors, []);
   assert.deepEqual(reads.sort(), [first, second].map((p) => posix.basename(p)));
   assert.deepEqual([await isLive(first), await isLive(second)], [false, true]);
-  assert.equal(ready, 1);
 
   // It grows: left alone, however often it's looked at. One deleted here
   // doesn't come back.
@@ -118,9 +102,8 @@ test('while connected, only finished logs are fetched; the last is settled when 
   }
   assert.deepEqual(reads, []);
   assert.ok(offloadStatus().scannedAt! > scanned, 'each look is a scan, though nothing was fetched');
-  assert.deepEqual(lastRobotListing()?.files.map((f) => f.size), [100, 80], 'the library sees them as they are now');
+  assert.deepEqual([...sync.state.copies.values()].map((f) => f.bytes), [100, 80], 'the library sees them as they are now');
   assert.equal(await isLive(second), true);
-  assert.equal(ready, 1, 'nothing to push');
 
   // Robot code restarts: the old log's finished, and is fetched whole. The
   // new one isn't until it's finished too.
@@ -131,14 +114,12 @@ test('while connected, only finished logs are fetched; the last is settled when 
   assert.deepEqual(reads, []);
   assert.equal(offloadStatus().waiting, refusal);
   assert.equal(await isLive(second), true, 'held until the rest is here');
-  assert.equal(ready, 1);
   refusal = '';
   await look();
   assert.deepEqual(reads, [posix.basename(second)]);
   assert.equal(offloadStatus().waiting, '');
   assert.equal(await isLive(second), false);
   assert.equal((await fs.stat(join(data, (await here(second))!))).size, 80);
-  assert.equal(ready, 2);
   assert.equal(offloadStatus().clearable?.files.length, 2, 'added to what may be cleared');
   await look();
   assert.equal(reads.length, 1, 'once');
@@ -150,9 +131,7 @@ test('while connected, only finished logs are fetched; the last is settled when 
   assert.equal(await isLive(third), true);
   const index = async () => Object.values(JSON.parse(await fs.readFile(join(data, 'index', 'offloaded.json'), 'utf8')).files) as { originPath: string; live?: boolean }[];
   assert.deepEqual((await index()).filter((f) => f.live).map((f) => f.originPath), [third]);
-  const before = ready;
   await settleLive();
   assert.equal(await isLive(third), false);
   assert.equal((await index()).some((f) => f.live), false);
-  assert.equal(ready, before + 1);
 });

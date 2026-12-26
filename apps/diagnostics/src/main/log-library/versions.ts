@@ -10,14 +10,12 @@
 
 import { createHash } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
-import type { Source } from '@shared/log-library';
+import { pairKey, plainName } from '../sync/planner';
 import { publicEntry, type RecordFile } from './files';
-
-const plainName = (name: string) => name.replace(/^(Copy of )+/i, '').toLowerCase();
 
 export async function prefixDigest(path: string, bytes: number, signal?: AbortSignal) {
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path, { signal, end: bytes - 1 })) hash.update(chunk);
+  if (bytes) for await (const chunk of createReadStream(path, { signal, end: bytes - 1 })) hash.update(chunk);
   return hash.digest('hex');
 }
 
@@ -26,12 +24,15 @@ export async function prefixDigest(path: string, bytes: number, signal?: AbortSi
 // file on this computer always checks every byte (receiveFile).
 export const sampleBytes = 64 * 1024;
 
-export interface VersionReaders {
-  // Where a copy on this computer or a USB drive is, or null.
-  path(file: RecordFile): string | null;
-  // `length` bytes at `start` of a copy on Drive.
-  range(id: string, start: number, length: number): Promise<Buffer>;
+// One copy to compare: a file here or on USB, or on Drive.
+export interface Version {
+  hash: string;
+  bytes: number;
+  path?: string;
+  drive?: string;
 }
+// `length` bytes at `start` of a copy on Drive.
+export type ReadRange = (id: string, start: number, length: number) => Promise<Buffer>;
 
 async function readAt(path: string, start: number, length: number) {
   const file = await fs.open(path, 'r');
@@ -44,91 +45,62 @@ async function readAt(path: string, start: number, length: number) {
   }
 }
 
-async function isStartOf(shorter: RecordFile, longer: RecordFile, readers: VersionReaders, signal: AbortSignal, compared: Map<string, boolean>) {
-  const key = shorter.hash + '|' + longer.hash;
-  const known = compared.get(key);
-  if (known !== undefined) return known;
-  let same: boolean;
-  const path = readers.path(longer);
-  if (path) {
-    same = (await prefixDigest(path, shorter.bytes, signal)) === shorter.hash;
-  } else {
-    const read = (file: RecordFile, start: number, length: number) => {
-      const local = readers.path(file);
-      return local ? readAt(local, start, length) : readers.range(file.drive!, start, length);
-    };
-    const length = Math.min(sampleBytes, shorter.bytes);
-    same = true;
-    // The end first: it's what tells two logs with the same header apart.
-    for (const start of new Set([shorter.bytes - length, 0])) {
-      const [a, b] = await Promise.all([read(shorter, start, length), read(longer, start, length)]);
-      if (a.length !== length || !a.equals(b)) {
-        same = false;
-        break;
-      }
-    }
+// Whether one log is the start of a longer one.
+export async function isStartOf(shorter: Version, longer: Version, range: ReadRange, signal?: AbortSignal) {
+  if (longer.path) return (await prefixDigest(longer.path, shorter.bytes, signal)) === shorter.hash;
+  const read = (file: Version, start: number, length: number) =>
+    file.path ? readAt(file.path, start, length) : range(file.drive!, start, length);
+  const length = Math.min(sampleBytes, shorter.bytes);
+  // The end first: it's what tells two logs with the same header apart.
+  for (const start of new Set([shorter.bytes - length, 0])) {
+    signal?.throwIfAborted();
+    const [a, b] = await Promise.all([read(shorter, start, length), read(longer, start, length)]);
+    if (a.length !== length || !a.equals(b)) return false;
   }
-  if (compared.size > 20000) compared.clear();
-  compared.set(key, same);
-  return same;
+  return true;
 }
 
 // Marks each copy that's only the start of a longer one with the longest it's
-// the start of (`longer`). One that can't be compared now is left as a log
-// of its own, and tried again next time. `compared` is what's been found
-// before, by the two files' contents, so it never goes stale (hashes.ts).
-export async function findVersions(
-  records: Map<string, RecordFile>,
-  readers: VersionReaders,
-  signal: AbortSignal,
-  compared = new Map<string, boolean>()
-) {
+// the start of (`longer`), of those `compared` so far (by pairKey: it's by the
+// two files' contents, so it never goes stale). The rest are logs of their own.
+export function linkVersions(records: Map<string, RecordFile>, compared: Map<string, boolean>) {
   const byName = new Map<string, RecordFile[]>();
   for (const file of records.values()) {
     delete file.longer;
     // The robot's listing has no checksum: nothing to compare.
     if (!file.hash || !file.bytes || !(file.local || file.usb || file.drive)) continue;
     const name = plainName(file.name);
-    byName.set(name, [...(byName.get(name) ?? []), file]);
+    const files = byName.get(name);
+    if (files) files.push(file);
+    else byName.set(name, [file]);
   }
   for (const files of byName.values()) {
     files.sort((a, b) => b.bytes - a.bytes);
     for (const [i, shorter] of files.entries()) {
-      for (const longer of files.slice(0, i)) {
-        if (longer.bytes === shorter.bytes) continue;
-        signal.throwIfAborted();
-        const same = await isStartOf(shorter, longer, readers, signal, compared).catch(() => false);
-        signal.throwIfAborted();
-        if (same) {
-          shorter.longer = longer.key;
-          break;
-        }
-      }
+      shorter.longer = files.slice(0, i).find((longer) => longer.bytes > shorter.bytes && compared.get(pairKey(shorter.hash!, longer.hash!)))?.key;
+      if (!shorter.longer) delete shorter.longer;
     }
   }
 }
 
 // The table's rows: each log once, as its longest version, noting which
-// stores only have a shorter one. `without` leaves a store out.
-export function publicEntries(records: Map<string, RecordFile>, without?: Source) {
-  const copies = (file: RecordFile) => (without ? file.copies.filter((c) => c !== without) : file.copies);
-  const shown = (file: RecordFile | undefined) => !!file && copies(file).length > 0;
+// stores only have a shorter one.
+export function publicEntries(records: Map<string, RecordFile>) {
   const older = new Map<string, RecordFile[]>();
   const rows: RecordFile[] = [];
   for (const file of records.values()) {
-    if (!shown(file)) continue;
-    if (file.longer && shown(records.get(file.longer))) older.set(file.longer, [...(older.get(file.longer) ?? []), file]);
+    if (file.longer && records.has(file.longer)) older.set(file.longer, [...(older.get(file.longer) ?? []), file]);
     else rows.push(file);
   }
   return rows.map((file) => {
-    const entry = { ...publicEntry(file), copies: copies(file) };
+    const entry = publicEntry(file);
     const shorter = older.get(file.key);
     if (!shorter) return entry;
     return {
       ...entry,
       // Until the longest is here, Signals opens the one that is.
       session: file.session ?? shorter.find((f) => f.session)?.session,
-      older: [...new Set(shorter.flatMap(copies))].filter((c) => !entry.copies.includes(c))
+      older: [...new Set(shorter.flatMap((f) => f.copies))].filter((c) => !entry.copies.includes(c))
     };
   });
 }
