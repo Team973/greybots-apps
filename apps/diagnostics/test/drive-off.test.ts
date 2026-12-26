@@ -10,6 +10,7 @@ import { test } from 'node:test';
 
 import { sessionPath } from '@main/log-library/google';
 import { libraryAction, libraryState } from '@main/log-library/service';
+import { seal } from '@main/log-library/sealed';
 import { loadSettings, storeSettings } from '@main/settings-store';
 import { sync } from '@main/sync/engine';
 import { defaultSettings, normalizeSettings } from '@shared/settings';
@@ -21,11 +22,6 @@ test('the sign-in is only read once Drive is turned on, and that is remembered',
   const data = join(home, 'data');
   const session = sessionPath();
   await fs.mkdir(join(data, 'logs'), { recursive: true });
-  // Signed in before, by a version that kept whether it's on in there.
-  await fs.writeFile(session, JSON.stringify({
-    client: { client_id: 'x', client_secret: 'y' }, refresh: 'r', email: 'someone', enabled: true, directory: data, pull: true, push: true,
-    folder: { id: 'root', name: 'Team', writable: true }
-  }));
   await fs.writeFile(join(home, 'settings.json'), JSON.stringify({ dataDirectory: data, usbLibrary: false }));
 
   // Windows encrypts it, without asking for anything.
@@ -36,6 +32,12 @@ test('the sign-in is only read once Drive is turned on, and that is remembered',
     isEncryptionAvailable: use('available', () => true), getSelectedStorageBackend: use('backend', () => 'x'),
     encryptString: use('encrypt', (s: string) => Buffer.from(s)), decryptString: use('decrypt', (b: Buffer) => b.toString())
   });
+  // Signed in before, by a version that kept whether it's on in there.
+  await fs.writeFile(session, await seal(JSON.stringify({
+    client: { client_id: 'x', client_secret: 'y' }, refresh: 'r', email: 'someone', enabled: true, directory: data, pull: true, push: true,
+    folder: { id: 'root', name: 'Team', writable: true }
+  })));
+  uses.length = 0;
   const drive = new FakeDrive();
   t.mock.method(globalThis, 'fetch', drive.fetch);
   const idle = () => sync.until(() => sync.idle());
