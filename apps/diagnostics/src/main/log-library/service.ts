@@ -30,6 +30,7 @@ import {
 } from './files';
 import { Hashes, localPlace, usbPlace } from './hashes';
 import { ioLog } from '../io-log';
+import { stateChanged, watched } from '../sync/publisher';
 import { afterNewLogs, logIdsNow } from '../reports';
 import { findVersions, publicEntries } from './versions';
 import { failureCode, runBatch } from './batch';
@@ -37,7 +38,7 @@ import { DriveIndex, type Drive } from './drive';
 import { connection, drive, isGoogleSaved, restoreGoogle, saveGoogle, signIn } from './google';
 import { findFolder, insideDrive, loadUsbMemory, markFolder, readId, saveUsbMemory, type UsbMemory } from './usb-memory';
 
-const state: LibraryState = {
+const library: LibraryState = {
   files: [],
   transfers: [],
   options: { ...defaults },
@@ -51,6 +52,11 @@ const state: LibraryState = {
   busy: '',
   errors: {},
   checked: {}
+};
+const state = watched('library', library);
+const showFiles = (files: LibraryState['files']) => {
+  state.files = files;
+  stateChanged('files');
 };
 let controller: AbortController | undefined;
 // A stop can arrive over IPC while the main operation awaits Drive. Keep
@@ -87,21 +93,22 @@ export async function libraryState() {
   const directory = dataDirectory(settings);
   if (directory !== rootConfig) {
     rootConfig = directory;
-    state.transfers = [];
+    library.transfers = [];
     // The folder goes with the data folder it was chosen for.
     volume = undefined;
     driveIndex = new DriveIndex();
     lastDriveSync = 0;
     records.clear();
-    state.files = [];
-    state.checked = {};
+    library.files = [];
+    stateChanged('files');
+    library.checked = {};
   }
-  state.options.usbPush = !!memory?.push && memory.directory === directory;
-  for (const file of state.files) {
+  library.options.usbPush = !!memory?.push && memory.directory === directory;
+  for (const file of library.files) {
     const local = records.get(file.key)?.local;
     file.live = local && liveLogFetched(local);
   }
-  return Object.assign(state, {
+  return Object.assign(library, {
     directory,
     usbFolder: volume?.path || '',
     robotHost: offloadStatus().robotHost || '',
@@ -110,7 +117,7 @@ export async function libraryState() {
     folder: session?.folder?.name || '',
     writable: !!session?.folder?.writable,
     options: {
-      ...state.options,
+      ...library.options,
       robot: settings.robotLibrary,
       usb: settings.usbLibrary,
       drive: !!session?.enabled,
@@ -209,7 +216,7 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive, re
         ioLog({ area: 'library', op: source + ' scan', outcome: 'fail', message: failureCode(e) });
     }
     state.driveActivity = undefined;
-    if (!state.files.length && source === 'local') state.files = publicEntries(files);
+    if (!state.files.length && source === 'local') showFiles(publicEntries(files));
   };
   await scan('local', async () => {
     const seen = new Set<string>();
@@ -331,7 +338,7 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive, re
   await saveHashes();
   records = files;
   state.checked = checked;
-  state.files = publicEntries(files);
+  showFiles(publicEntries(files));
 }
 
 // A copy of this log didn't match its hash. One remembered for it, or for a
@@ -407,6 +414,7 @@ async function transfer(
     }
     f.copies.push(pull ? 'local' : store);
     if (pull) needsLocalRefresh = true;
+    stateChanged('files');
   };
   try {
     await runBatch(
@@ -440,7 +448,10 @@ async function transfer(
       },
       ioLog,
       (f, update) =>
-        copy(f, update).catch((e) => {
+        copy(f, (bytes, stage) => {
+          update(bytes, stage);
+          stateChanged('library');
+        }).catch((e) => {
           if (e instanceof ChecksumError) forgetHashes(f);
           throw e;
         }),
@@ -530,7 +541,7 @@ function hideDrive() {
   delete state.checked.drive;
   delete state.errors.drive;
   // With no inventory yet, what's shown is only what's on this computer.
-  if (records.size) state.files = publicEntries(records, 'drive');
+  if (records.size) showFiles(publicEntries(records, 'drive'));
 }
 
 async function stopDrive(key: DriveSwitch) {
@@ -698,7 +709,7 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
         for (const path of filesOfLogs([session])) sessions.set(path, session.id);
       }
       for (const file of records.values()) if (file.local) file.session = sessions.get(file.local);
-      state.files = publicEntries(records);
+      showFiles(publicEntries(records));
     }
     if (driveSync && state.checked.drive && state.checked.local) lastDriveSync = Date.now();
     if (action !== 'automatic' && action.kind === 'transfer') {

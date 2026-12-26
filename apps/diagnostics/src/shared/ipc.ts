@@ -4,19 +4,19 @@
 
 import type { AccountStatus } from './account';
 import type { HootLogStatus, HootProgress, OwletStatus } from './hoot';
-import type { ImportStatus, ImportSummary } from './import';
+import type { ImportSummary } from './import';
 import type { Annotation, SessionEvents } from './events';
-import type { EventZipOptions, EventZipStatus, EventZipSummary } from './event-zip';
+import type { EventZipOptions, EventZipSummary } from './event-zip';
 import type { IoLogPage } from './io-log';
 import type { LibraryItem, LibraryItemOf, LibraryKind, Report, ReportSummary } from './library';
 import type { EarlierRun, LiveStatus } from './live';
-import type { MatchInfo, OffloadedFile, OffloadStatus } from './offload';
+import type { MatchInfo, OffloadedFile } from './offload';
 import type { RobotModel, SignalRecords } from './plots';
 import type { PipelineRun, PipelineStatus } from './reports';
 import type { ReportExport, ReportImport } from './report-files';
 import type { Settings, SettingsErrors } from './settings';
 import type { GroupedSignals, SignalInfo, SignalRange, SignalSeries, SignalValue } from './signals';
-import type { ExportedLog, UsbExportSummary, UsbStatus } from './usb';
+import type { ExportedLog, UsbExportSummary } from './usb';
 
 export interface AppInfo {
   version: string;
@@ -173,8 +173,9 @@ export interface SignalLogSummary {
 }
 
 export interface DiagnosticsApi {
-  transferIndicator(): Promise<import('./log-library').TransferIndicator>;
-  libraryState(): Promise<import('./log-library').LibraryState>;
+  // Logs moving between the robot, this computer, USB and Drive (sync.ts).
+  // Changes are sent after it (window.onSyncState).
+  getSyncState(): Promise<import('./sync').SyncSnapshot>;
   libraryAction(action: import('./log-library').LibraryAction): Promise<void>;
   createShare(snapshot: import('./share').Snapshot): Promise<string>;
   resolveShare(link: string, locate: boolean): Promise<import('./share').Snapshot | null>;
@@ -188,7 +189,6 @@ export interface DiagnosticsApi {
   // Opens the data folder in the file manager. Resolves to an error message, or ''.
   openDataDirectory(): Promise<string>;
   checkConnection(): Promise<ConnectionReport>;
-  getOffloadStatus(): Promise<OffloadStatus>;
   // Starts an offload and resolves when it's done, to why it didn't start or
   // ''. Turbo pauses the robot program while it downloads (turbo.ts).
   startOffload(turbo?: boolean): Promise<string>;
@@ -202,11 +202,8 @@ export interface DiagnosticsApi {
   // Files a person dropped or picked (logs, folders, zip files), filed into
   // the archive. Resolves when done, to what happened or why it didn't start.
   importLogs(paths: string[], fallbackTeam: number): Promise<ImportSummary | string>;
-  getImportStatus(): Promise<ImportStatus>;
   // A picker for logs and zip files, or for folders. [] if cancelled.
   chooseImport(folders: boolean): Promise<string[]>;
-  // USB drives plugged in, a copy to one, and the latest import from one.
-  getUsbStatus(): Promise<UsbStatus>;
   // Copies the logs (ids, as getSignalLogs has them) into a
   // GreybotsDiagnostics-logs folder in `destination`. Resolves when done, to
   // what happened or why it didn't start.
@@ -221,7 +218,6 @@ export interface DiagnosticsApi {
   // dialog first. Resolves when done, to how it went, a reason it didn't
   // start, or null if the dialog was cancelled.
   saveEventZip(options: EventZipOptions): Promise<EventZipSummary | string | null>;
-  getEventZipStatus(): Promise<EventZipStatus>;
   // Stops a zip part way; what was written is removed.
   cancelEventZip(): Promise<void>;
   // Shows the last zip made in the file manager.
@@ -315,7 +311,7 @@ export interface DiagnosticsApi {
 }
 
 export const ipcChannels: (keyof DiagnosticsApi)[] = [
-  'libraryAction', 'libraryState', 'transferIndicator',
+  'libraryAction', 'getSyncState',
   'createShare', 'resolveShare', 'takeShare',
   'getAppInfo',
   'getSettings',
@@ -324,21 +320,17 @@ export const ipcChannels: (keyof DiagnosticsApi)[] = [
   'getStorageInfo',
   'openDataDirectory',
   'checkConnection',
-  'getOffloadStatus',
   'startOffload',
   'resumeRobotCode',
   'clearRobotLogs',
   'getOffloadedFiles',
   'importLogs',
-  'getImportStatus',
   'chooseImport',
-  'getUsbStatus',
   'exportToUsb',
   'chooseUsbFolder',
   'cancelUsbExport',
   'getRecentExports',
   'saveEventZip',
-  'getEventZipStatus',
   'cancelEventZip',
   'showEventZip',
   'getIoLog',

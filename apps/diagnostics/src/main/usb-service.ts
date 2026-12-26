@@ -15,15 +15,16 @@ import { BrowserWindow, dialog, Notification, utilityProcess, type UtilityProces
 import { promises as fs } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 
-import { filesOfLogs, usbImportFolders, type UsbAutoImport, type UsbDrive, type UsbStatus, describeUsbImport, usbImportCounts, usbImportFailures } from '@shared/usb';
+import { filesOfLogs, usbImportFolders, type UsbDrive, type UsbStatus, describeUsbImport, usbImportCounts, usbImportFailures } from '@shared/usb';
 import { ioLog } from './io-log';
-import { mergeExported, type ExportedLog, type UsbExportProgress, type UsbExportSummary } from '@shared/usb';
+import { mergeExported, type ExportedLog, type UsbExportSummary } from '@shared/usb';
 import { importExtensions } from './import/importer';
 import { importStatus, runImport } from './import-service';
 import { loadSettings } from './settings-store';
 import { signalLogs } from './signals-service';
 import { dataDirectory } from './storage';
 import { copyLogsToDrive, exportFolderIn } from './usb/copy-to-drive';
+import { stateChanged, watched } from './sync/publisher';
 import { usbDrives } from './usb/drives';
 import { addSeen, loadSeen, seenKey, storedKey, storedLogs } from './usb/seen';
 import copyFilesPath from './workers/copy-files?modulePath';
@@ -32,11 +33,7 @@ import { isMacCompanion } from '@shared/offload';
 const pollMs = 3000;
 const maxDepth = 8;
 
-let drives: UsbDrive[] = [];
-let exporting = false;
-let exportProgress: UsbExportProgress | null = null;
-let lastExport: UsbExportSummary | null = null;
-let autoImport: UsbAutoImport | null = null;
+const status = watched<UsbStatus>('usb', { drives: [], exporting: false, progress: null, lastExport: null, autoImport: null });
 
 // What's been copied to drives since the app opened, newest first: each
 // file once per place it went (copied again, it moves to the top). For the
@@ -53,7 +50,7 @@ const lookedIn = new Set<string>();
 let exportingTo = '';
 
 export function usbStatus(): UsbStatus {
-  return { drives: [...drives], exporting, progress: exportProgress, lastExport, autoImport };
+  return { ...status, drives: [...status.drives] };
 }
 
 const extensions = new Set(importExtensions);
@@ -111,16 +108,16 @@ async function importFromDrive(drive: UsbDrive): Promise<boolean> {
   await addSeen(directory, unseen.filter((file) => !fresh.includes(file)).map((file) => seenKey(pathOnDrive(drive, file.path), file.size)));
   const at = new Date().toISOString();
   if (fresh.length === 0) {
-    autoImport = { drive: drive.label, at, state: 'nothing', message: 'No logs on it that aren\'t already here.', counts: { loaded: 0, skipped: found.length, failed: 0 } };
+    status.autoImport = { drive: drive.label, at, state: 'nothing', message: 'No logs on it that aren\'t already here.', counts: { loaded: 0, skipped: found.length, failed: 0 } };
     return true;
   }
 
-  autoImport = { drive: drive.label, at, state: 'importing', message: `Importing ${fresh.length} new log file${fresh.length === 1 ? '' : 's'}…` };
+  status.autoImport = { drive: drive.label, at, state: 'importing', message: `Importing ${fresh.length} new log file${fresh.length === 1 ? '' : 's'}…` };
   const result = await runImport(fresh.map((f) => f.path), settings.teamNumber, { pathBase: drive.root, source: `USB drive ${drive.label}`, area: 'usb-import' });
   if (typeof result === 'string') {
     // Another import started first: tried again next time round.
     if (importStatus().running) return false;
-    autoImport = { drive: drive.label, at: new Date().toISOString(), state: 'error', message: result };
+    status.autoImport = { drive: drive.label, at: new Date().toISOString(), state: 'error', message: result };
     return true;
   }
 
@@ -134,7 +131,7 @@ async function importFromDrive(drive: UsbDrive): Promise<boolean> {
   const counts = usbImportCounts(result, found.length - fresh.length);
   // The drive gone by the end, with files not brought in: taken out part way.
   const gone = !(await fs.stat(drive.root).then(() => true, () => false));
-  autoImport = { drive: drive.label, at: result.finishedAt, state: gone && counts.failed > 0 ? 'interrupted' : 'done', message, counts, failures: usbImportFailures(result) };
+  status.autoImport = { drive: drive.label, at: result.finishedAt, state: gone && counts.failed > 0 ? 'interrupted' : 'done', message, counts, failures: usbImportFailures(result) };
   notify(`From USB drive ${drive.label}: ${message}`);
   return true;
 }
@@ -147,22 +144,26 @@ export function onUsbDrives(listener: () => void) {
 
 async function poll() {
   try {
-    const before = drives.map((d) => d.root).join('\n');
-    drives = await usbDrives();
-    if (drives.map((d) => d.root).join('\n') !== before) drivesChanged();
+    const before = status.drives.map((d) => d.root).join('\n');
+    const drives = await usbDrives();
+    if (drives.map((d) => d.root).join('\n') !== before) {
+      status.drives = drives;
+      stateChanged('usb', true);
+      drivesChanged();
+    }
   } catch (error) {
     console.error('Looking for USB drives:', error);
     return;
   }
-  const roots = new Set(drives.map((d) => d.root));
+  const roots = new Set(status.drives.map((d) => d.root));
   for (const root of [...lookedIn]) if (!roots.has(root)) lookedIn.delete(root);
 
   const settings = await loadSettings();
   if (!settings.usbLibrary || !settings.usbAutoImport) return;
-  for (const drive of drives) {
+  for (const drive of status.drives) {
     if (lookedIn.has(drive.root)) continue;
     const done = await importFromDrive(drive).catch((error) => {
-      autoImport = { drive: drive.label, at: new Date().toISOString(), state: 'error', message: (error as Error).message };
+      status.autoImport = { drive: drive.label, at: new Date().toISOString(), state: 'error', message: (error as Error).message };
       return true;
     });
     if (done) lookedIn.add(drive.root);
@@ -181,12 +182,12 @@ export function watchUsbDrives() {
 // GreybotsDiagnostics-logs folder in `destination`. Resolves when done, to
 // what happened or why it didn't start.
 export async function exportToUsb(logIds: string[], destination: string): Promise<UsbExportSummary | string> {
-  if (exporting) return 'Logs are already being copied.';
+  if (status.exporting) return 'Logs are already being copied.';
   if (!destination) return 'Choose a drive or folder to copy to.';
   if (logIds.length === 0) return 'No logs to copy.';
-  exporting = true;
+  status.exporting = true;
   const startedAt = new Date().toISOString();
-  const drive = drives.find((d) => destination === d.root || destination.startsWith(d.root));
+  const drive = status.drives.find((d) => destination === d.root || destination.startsWith(d.root));
   exportingTo = drive?.root ?? '';
   try {
     const settings = await loadSettings();
@@ -204,7 +205,7 @@ export async function exportToUsb(logIds: string[], destination: string): Promis
       copier.stop();
     };
     const result = await copyLogsToDrive(directory, filesOfLogs(logs), destination,
-      (progress) => { exportProgress = progress; },
+      (progress) => { status.progress = { ...progress }; },
       // Copied to a drive's root: known there, so plugging it in here again
       // doesn't import them back.
       (path, size) => {
@@ -220,11 +221,11 @@ export async function exportToUsb(logIds: string[], destination: string): Promis
       .finally(() => copier.stop());
     await addSeen(directory, copiedKeys).catch(() => {});
     exportedLogs = mergeExported(exportedLogs, exported.reverse());
-    lastExport = { startedAt, finishedAt: new Date().toISOString(), ...result };
-    return lastExport;
+    status.lastExport = { startedAt, finishedAt: new Date().toISOString(), ...result };
+    return status.lastExport;
   } finally {
-    exporting = false;
-    exportProgress = null;
+    status.exporting = false;
+    status.progress = null;
     exportingTo = '';
     cancelExport = null;
   }

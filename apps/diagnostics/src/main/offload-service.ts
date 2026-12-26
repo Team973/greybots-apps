@@ -27,6 +27,7 @@ import { offloadLogs, type MatchDone, type OffloadIo, type OffloadResult } from 
 import { connectToRobot, LocalReader, SftpReader, type FoundFile } from './offload/readers';
 import { LiveWatch, listLogs, liveIn, markLive, stampOf } from './offload/live-logs';
 import { fetchRefusal, pauseRefusal, pauseRobotCode, resumeRobotCode } from './offload/turbo';
+import { stateChanged, watched } from './sync/publisher';
 import { afterMatchDownloaded, afterNewLogs, logIdsNow } from './reports';
 import { loadSettings } from './settings-store';
 import { dataDirectory, ensureStorageLayout } from './storage';
@@ -53,7 +54,7 @@ const driverStationLocations: RobotLogLocation[] = [
   }
 ];
 
-const status: OffloadStatus = {
+const status = watched<OffloadStatus>('robot', {
   running: false,
   runStartedAt: null,
   runAutomatic: false,
@@ -70,14 +71,17 @@ const status: OffloadStatus = {
   clearing: false,
   lastClear: null,
   turbo: null
-};
+});
 
 // Where the robot is now. Which controller it is stands only while it stays
 // there.
 function setRobotHost(host: string | null) {
   if (host !== status.robotHost) status.controller = null;
   if (!host) robotListing = null;
+  if (status.robotHost === host) return;
   status.robotHost = host;
+  stateChanged('robot', true);
+  stateChanged('library', true);
 }
 
 // Logs in to the robot at `host`, whichever controller it is, and notes
@@ -144,6 +148,7 @@ async function noteLive(directory: string, robot: string, paths: Set<string>, co
     await writer.flush();
   }
   live = { directory, logs: liveIn(index) };
+  stateChanged('files');
   return finished;
 }
 
@@ -238,7 +243,7 @@ export function offloadStatus(): OffloadStatus {
     status.clearable = null;
     clearCandidates = [];
   }
-  return structuredClone(status);
+  return structuredClone({ ...status });
 }
 
 // Deletes from the robot the logs the last download pulled, those it's safe
@@ -333,6 +338,7 @@ export async function runOffload(automatic: boolean, host?: string | null, turbo
     const at = status.jobs.findIndex((job) => job.label === progress.label);
     if (at === -1) status.jobs.push(progress);
     else status.jobs[at] = progress;
+    stateChanged('robot');
   };
   // Files pulled again because they grew: their logs' reports run again.
   const changed: string[] = [];
@@ -426,6 +432,7 @@ export async function runOffload(automatic: boolean, host?: string | null, turbo
         // Before this download is over, so none is pushed as if finished.
         markLive(store.index, robot, liveWatch.look(listed, loggedIn.profile.logDirectories), !result.interrupted);
         live = { directory, logs: liveIn(store.index) };
+        stateChanged('files');
         store.writer.changed();
         if (!result.interrupted) {
           keepListing(listed);
@@ -445,6 +452,7 @@ export async function runOffload(automatic: boolean, host?: string | null, turbo
             files: clearCandidates.map(({ name, path, size }) => ({ name, path, size })),
             bytes: clearCandidates.reduce((total, file) => total + file.size, 0)
           };
+          setTimeout(() => stateChanged('robot'), clearableForMs + 1000).unref();
         }
       } catch (error) {
         status.stage = 'pulling';

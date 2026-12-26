@@ -1,25 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import Switch from '@greybots/common/components/Switch.vue';
 
-import { usbExportFolder, type UsbStatus } from '@shared/usb';
+import { usbExportFolder } from '@shared/usb';
 import { formatTime, formatWhen } from '@/format';
 import { useSettingsDraft } from '@/settings-draft';
+import { useSyncStore } from '@/stores/sync-store';
 
 // USB drives, coming in: the main process imports a drive's logs on its own
 // when it's plugged in (with the switch on); this says what's plugged in
 // and how the last import went, as badges. Copying out is on Log Export.
 
 const { draft, edit } = useSettingsDraft();
-const usb = ref<UsbStatus | null>(null);
-let timer: ReturnType<typeof setTimeout> | undefined;
-let unmounted = false;
-
-async function refresh() {
-  usb.value = await window.diagnostics.getUsbStatus().catch(() => usb.value);
-  if (!unmounted) timer = setTimeout(refresh, 1500);
-}
+const sync = useSyncStore();
+const usb = computed(() => sync.view?.usb);
 
 const autoImportHelp = computed(() => `From the drive's ${usbExportFolder} folder (logs copied from this app) and its logs folder (a roboRIO's USB stick). ` +
   `Logs already here are skipped. Logs that don't say which team's they are go under team ${draft.value.teamNumber}.`);
@@ -28,11 +23,6 @@ const autoImportHelp = computed(() => `From the drive's ${usbExportFolder} folde
 const failuresOpen = ref(false);
 const failureName = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1) || path;
 
-onMounted(refresh);
-onUnmounted(() => {
-  unmounted = true;
-  clearTimeout(timer);
-});
 </script>
 
 <template>

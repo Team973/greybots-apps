@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import '@material/web/button/filled-button';
 import '@material/web/button/outlined-button';
@@ -18,6 +18,7 @@ import SaveStatus from '@/components/SaveStatus.vue';
 import UsbImportCard from '@/components/UsbImportCard.vue';
 import { formatBytes, formatTime, formatWhen } from '@/format';
 import { useSettingsDraft } from '@/settings-draft';
+import { useSyncStore } from '@/stores/sync-store';
 
 // Logs coming in: the robot (how to reach it, saved as it's changed,
 // whether it's there, and pulling its logs), files dropped or picked, USB
@@ -47,15 +48,10 @@ const connectedText = computed(() => {
   return `${controller ? `${controllerProfiles[controller].label} connected` : 'Connected'} at ${status.value?.robotHost}`;
 });
 
-// The main process does the downloading, and doesn't tell the window as it
-// goes; the window asks this often while the page is open, and more often
-// while a download runs, so its start shows straight away.
-const refreshMs = 1000;
-const runningRefreshMs = 250;
-
-const status = ref<OffloadStatus | null>(null);
+// The download, as the main process tells it.
+const sync = useSyncStore();
+const status = computed(() => sync.view?.robot);
 const startMessage = ref('');
-let timer: ReturnType<typeof setTimeout> | undefined;
 
 // What the download is doing before files come in.
 const stageText = computed(() => {
@@ -72,7 +68,7 @@ function searchText(job: OffloadProgress): string {
 }
 
 // Download speed for each part, in bytes a second, from how far its byte
-// count moved between refreshes, smoothed so it doesn't jump about.
+// count moved between updates, smoothed so it doesn't jump about.
 const speeds = ref(new Map<string, number>());
 const lastSamples = new Map<string, { bytes: number; time: number }>();
 
@@ -100,28 +96,13 @@ function runSeconds(run: NonNullable<OffloadStatus['lastRun']>): number {
 const importedLogs = ref<InstanceType<typeof ImportedLogsCard> | null>(null);
 const reloadImported = () => importedLogs.value?.reload();
 
-async function refresh() {
-  const wasRunning = status.value?.running ?? false;
-  status.value = await window.diagnostics.getOffloadStatus();
-  if (wasRunning && !status.value.running) reloadImported();
-  measureSpeeds(status.value.jobs);
-}
-
-function schedule() {
-  timer = setTimeout(async () => {
-    await refresh().catch(() => {});
-    schedule();
-  }, status.value?.running ? runningRefreshMs : refreshMs);
-}
+watch(() => status.value?.jobs, (jobs) => measureSpeeds(jobs ?? []));
+watch(() => status.value?.running, (running, was) => { if (was && !running) reloadImported(); });
 
 async function offloadNow(turbo = false) {
   startMessage.value = '';
   errorsOpen.value = false;
-  const offload = window.diagnostics.startOffload(turbo);
-  // Shows the run as started straight away rather than at the next refresh.
-  await refresh();
-  startMessage.value = await offload;
-  await refresh();
+  startMessage.value = await window.diagnostics.startOffload(turbo);
 }
 
 // What went wrong with the last download, opened from its failed badge.
@@ -141,7 +122,6 @@ const turboBadges: Record<string, { text: string; kind: string }> = {
 const resumeMessage = ref('');
 async function resumeRobotCode() {
   resumeMessage.value = await window.diagnostics.resumeRobotCode();
-  await refresh();
 }
 
 // --- Clearing the logs just downloaded off the robot (#139) ---
@@ -161,17 +141,10 @@ async function clearNow() {
   if (!clearable || !clearSure.value) return;
   clearMessage.value = await window.diagnostics.clearRobotLogs(clearable.downloadedAt, clearable.files.length)
     .catch((error: Error) => error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
-  await refresh();
+  await sync.load();
   if (!clearMessage.value) clearOpen.value = false;
 }
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
-
-onMounted(async () => {
-  await refresh();
-  schedule();
-});
-
-onUnmounted(() => clearTimeout(timer));
 </script>
 
 <template>

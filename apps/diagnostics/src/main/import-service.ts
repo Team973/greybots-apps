@@ -9,8 +9,9 @@ import { importExtensions, importLogs } from './import/importer';
 import { afterNewLogs, logIdsNow } from './reports';
 import { loadSettings } from './settings-store';
 import { dataDirectory } from './storage';
+import { watched } from './sync/publisher';
 
-const status: ImportStatus = { running: false, progress: null, last: null };
+const status = watched<ImportStatus>('imports', { running: false, progress: null, last: null });
 
 export function importStatus(): ImportStatus {
   return { ...status };
@@ -35,7 +36,7 @@ export async function runImport(paths: string[], fallbackTeam: number,
     const { files, problems } = await importLogs(directory, paths, {
       fallbackTeam,
       pathBase: options.pathBase,
-      onProgress: (progress) => { status.progress = progress; },
+      onProgress: (progress) => { status.progress = { ...progress }; },
       onFile: (file) => ioLog({
         area,
         op: 'import',

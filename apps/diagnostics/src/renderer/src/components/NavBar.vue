@@ -1,38 +1,24 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue';
+import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import { useViewModeStore } from '@greybots/common/stores/view-mode-store';
 
 import { captureChart, shareRequest, openRequest } from '@/sharing';
 import { transferIcons, type TransferIndicator } from '@shared/log-library';
-import type { OffloadStatus } from '@shared/offload';
+import { useSyncStore } from '@/stores/sync-store';
 
 const viewMode = useViewModeStore();
 const toggleTheme = () => viewMode.setThemePreference(viewMode.isDarkMode ? 'light' : 'dark');
 
-// The robot's connection, as the download watcher last found it (it looks
-// every 10 s), and whether a download is running or the last one was cut
-// off. Asked for every 2 s.
-const indicator = ref<TransferIndicator>('idle');
+// The robot's connection, as the main process last found it (it looks every
+// 10 s), and whether a download is running or the last one was cut off.
+const sync = useSyncStore();
+const offload = computed(() => sync.view?.robot);
+const indicator = computed(() => sync.view?.indicator ?? 'idle');
 const transferLabel: Record<TransferIndicator,string> = {
   idle: '', running: 'Transferring logs', complete: 'Log transfers complete',
   attention: 'Log transfers need attention', cancelled: 'Log transfers interrupted'
 };
-const offload = ref<OffloadStatus | null>(null);
-let timer: ReturnType<typeof setTimeout> | undefined;
-async function poll() {
-  try {
-    [offload.value, indicator.value] = await Promise.all([
-      window.diagnostics.getOffloadStatus(), window.diagnostics.transferIndicator()
-    ]);
-  } catch {
-    // Asked again next time.
-  } finally {
-    timer = setTimeout(poll, 2000);
-  }
-}
-poll();
-onUnmounted(() => clearTimeout(timer));
 
 const robot = computed(() => {
   const status = offload.value;

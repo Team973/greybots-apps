@@ -2,8 +2,9 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, shell } 
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { batchIndicator } from '@shared/log-library';
+import { batchIndicator, type TransferIndicator } from '@shared/log-library';
 import { libraryAction, libraryBusy, libraryState, libraryTransfers, startLibrary } from './log-library/service';
+import { Publisher, stateChanged, publishTo } from './sync/publisher';
 import { incomingShare } from '@shared/share';
 import { createShare, resolveShare } from './share-service';
 import type { DiagnosticsApi } from '@shared/ipc';
@@ -15,7 +16,7 @@ import { checkConnection } from './connection-check';
 import { chooseImport, importStatus, runImport } from './import-service';
 import { earlierRuns, liveStatus } from './live-service';
 import { getLibraryItem, listLibrary, saveLibraryItem, storeLibraryItem } from './library-store';
-import { clearRobotLogs, offloadedFiles, offloadStatus, resumeTurbo, resumeTurboOnQuit, runOffload, watchForRobot } from './offload-service';
+import { clearRobotLogs, offloadedFiles, offloadStatus, resumeTurbo, resumeTurboOnQuit, runOffload, watchForRobot, watchSettings } from './offload-service';
 import { exportLogLine } from '@shared/io-log';
 import { libraryRequest, syncSettingsChanges } from './log-library/controls';
 import { ioLog, ioLogFile, ioLogSince } from './io-log';
@@ -194,24 +195,37 @@ function receiveShare(args: string[]) {
   pendingShare = link;
   mainWindow?.webContents.send('share-request');
 }
+
+// How the transfers of every kind are going, in one icon for the nav bar.
+function transferIndicator(): TransferIndicator {
+  const library = libraryTransfers().map(batchIndicator);
+  const robot = offloadStatus();
+  const usb = usbStatus();
+  const imports = importStatus();
+  if (library.includes('running') || robot.running || usb.exporting || imports.running ||
+      usb.autoImport?.state === 'importing') return 'running';
+  if (library.includes('attention') || robot.lastRun?.errors.length || usb.lastExport?.failed.length ||
+      usb.lastExport?.problem || usb.autoImport?.state === 'error' || usb.autoImport?.counts?.failed ||
+      imports.last?.problems.length || imports.last?.files.some(f => f.outcome === 'error' || f.outcome === 'conflict'))
+    return 'attention';
+  if (library.includes('cancelled') || robot.lastRun?.interrupted || usb.lastExport?.cancelled ||
+      usb.autoImport?.state === 'interrupted') return 'cancelled';
+  return library.length || robot.lastRun || usb.lastExport || imports.last ? 'complete' : 'idle';
+}
+
+const publisher = new Publisher({
+  library: async () => ({ ...(await libraryState()), files: [] }),
+  files: async () => (await libraryState()).files,
+  robot: offloadStatus,
+  usb: usbStatus,
+  imports: importStatus,
+  zip: eventZipStatus,
+  indicator: transferIndicator
+}, (change) => mainWindow?.webContents.send('sync-state', change));
+publishTo(publisher);
+
 const handlers: DiagnosticsApi = {
-  libraryState,
-  // Keep navbar polling independent of the inventory and Google session.
-  async transferIndicator() {
-    const library = libraryTransfers().map(batchIndicator);
-    const robot = offloadStatus();
-    const usb = usbStatus();
-    const imports = importStatus();
-    if (library.includes('running') || robot.running || usb.exporting || imports.running ||
-        usb.autoImport?.state === 'importing') return 'running';
-    if (library.includes('attention') || robot.lastRun?.errors.length || usb.lastExport?.failed.length ||
-        usb.lastExport?.problem || usb.autoImport?.state === 'error' || usb.autoImport?.counts?.failed ||
-        imports.last?.problems.length || imports.last?.files.some(f => f.outcome === 'error' || f.outcome === 'conflict'))
-      return 'attention';
-    if (library.includes('cancelled') || robot.lastRun?.interrupted || usb.lastExport?.cancelled ||
-        usb.autoImport?.state === 'interrupted') return 'cancelled';
-    return library.length || robot.lastRun || usb.lastExport || imports.last ? 'complete' : 'idle';
-  },
+  getSyncState: () => publisher.snapshot(),
   async libraryAction(action) {
     if (!action || typeof action !== 'object') throw Error('Invalid library action.');
     const message = libraryRequest(action);
@@ -242,6 +256,8 @@ const handlers: DiagnosticsApi = {
     if (Object.keys(errors).length > 0) return { settings: await loadSettings(), errors };
 
     await storeSettings(next);
+    watchSettings(next);
+    stateChanged('library', true);
     for (const message of syncSettingsChanges(previous, next)) {
       ioLog({ area: 'library', op: 'UI setting saved', outcome: 'ok', message });
     }
@@ -250,14 +266,8 @@ const handlers: DiagnosticsApi = {
   async importLogs(paths, fallbackTeam) {
     return runImport(paths, fallbackTeam);
   },
-  async getImportStatus() {
-    return importStatus();
-  },
   async chooseImport(folders) {
     return chooseImport(folders);
-  },
-  async getUsbStatus() {
-    return usbStatus();
   },
   async exportToUsb(logIds, destination) {
     return exportToUsb(Array.isArray(logIds) ? logIds.map(String) : [], String(destination ?? ''));
@@ -273,9 +283,6 @@ const handlers: DiagnosticsApi = {
   },
   async saveEventZip(options) {
     return saveEventZip(options && typeof options === 'object' ? options : {});
-  },
-  async getEventZipStatus() {
-    return eventZipStatus();
   },
   async cancelEventZip() {
     cancelEventZip();
@@ -322,9 +329,6 @@ const handlers: DiagnosticsApi = {
   },
   async checkConnection() {
     return checkConnection(await loadSettings());
-  },
-  async getOffloadStatus() {
-    return offloadStatus();
   },
   async startOffload(turbo) {
     return runOffload(false, undefined, turbo === true);

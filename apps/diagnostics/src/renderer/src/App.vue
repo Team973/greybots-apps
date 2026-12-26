@@ -9,6 +9,7 @@ import ShareDialog from '@/components/ShareDialog.vue';
 import type { Snapshot } from '@shared/share';
 import NavBar from '@/components/NavBar.vue';
 import { useSettingsStore } from '@/stores/settings-store';
+import { useSyncStore } from '@/stores/sync-store';
 
 // Light or dark follows the device unless the person picked one (nav bar).
 const viewMode = useViewModeStore();
@@ -33,7 +34,11 @@ async function openShared(view: Snapshot) {
 }
 router.afterEach(to => { if (to.name !== 'signals') initial.value = undefined; });
 const settings = useSettingsStore();
-onMounted(() => settings.load());
+const sync = useSyncStore();
+onMounted(() => {
+  settings.load();
+  if (!route.meta.bare) sync.load().catch((error) => console.error(error));
+});
 window.addEventListener('keydown', (event) => {
   const pressed = shortcutFromPress(event);
   if (!pressed) return;

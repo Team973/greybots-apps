@@ -13,7 +13,6 @@ import {
   eventZipName,
   logsForEventZip,
   type EventZipOptions,
-  type EventZipProgress,
   type EventZipStatus,
   type EventZipSummary
 } from '@shared/event-zip';
@@ -24,14 +23,13 @@ import { ioLog } from './io-log';
 import { loadSettings } from './settings-store';
 import { signalLogs } from './signals-service';
 import { dataDirectory } from './storage';
+import { watched } from './sync/publisher';
 
-let running = false;
-let progress: EventZipProgress | null = null;
-let last: EventZipSummary | null = null;
+const status = watched<EventZipStatus>('zip', { running: false, progress: null, last: null });
 let cancel: AbortController | null = null;
 
 export function eventZipStatus(): EventZipStatus {
-  return { running, progress, last };
+  return { ...status };
 }
 
 export function cancelEventZip(): void {
@@ -53,7 +51,7 @@ function cleanOptions(raw: Partial<EventZipOptions> | null | undefined): EventZi
 // Asks where to save it, then writes it. Resolves to how it went, a reason
 // it didn't start, or null if the person cancelled the save dialog.
 export async function saveEventZip(raw: Partial<EventZipOptions>): Promise<EventZipSummary | string | null> {
-  if (running) return 'A zip is already being made.';
+  if (status.running) return 'A zip is already being made.';
   const options = cleanOptions(raw);
   if (!options.event) return 'Choose an event.';
   const settings = await loadSettings();
@@ -74,18 +72,18 @@ export async function saveEventZip(raw: Partial<EventZipOptions>): Promise<Event
 }
 
 async function zipTo(path: string, directory: string, files: string[], options: EventZipOptions): Promise<EventZipSummary> {
-  running = true;
+  status.running = true;
   cancel = new AbortController();
   const part = `${path}.part`;
   const sizes = await Promise.all(files.map((file) => fs.stat(join(directory, file)).then((s) => s.size, () => 0)));
   const bytesTotal = sizes.reduce((a, b) => a + b, 0);
-  progress = { filesDone: 0, filesTotal: files.length, bytesDone: 0, bytesTotal, current: '' };
+  status.progress = { filesDone: 0, filesTotal: files.length, bytesDone: 0, bytesTotal, current: '' };
   const inputs = files.map((file) => ({ from: join(directory, ...file.split('/')), name: eventZipEntryName(options.event, options.robot, file) }));
   const fromPath = new Map(inputs.map((input, i) => [input.from, files[i]]));
   try {
     const result = await writeZip(part, inputs, {
       signal: cancel.signal,
-      onProgress: (p) => { progress = { ...p, filesTotal: files.length, bytesTotal }; },
+      onProgress: (p) => { status.progress = { ...p, filesTotal: files.length, bytesTotal }; },
       onFile: (file) => ioLog({
         area: 'zip',
         op: 'zip',
@@ -98,7 +96,7 @@ async function zipTo(path: string, directory: string, files: string[], options: 
     });
     await publishFile(part, path);
     ioLog({ area: 'zip', op: 'save', outcome: 'ok', path, bytes: result.bytesOut });
-    last = {
+    status.last = {
       path,
       files: result.files,
       bytesIn: result.bytesIn,
@@ -111,10 +109,10 @@ async function zipTo(path: string, directory: string, files: string[], options: 
     await fs.rm(part, { force: true }).catch(() => {});
     const cancelled = cancel.signal.aborted;
     ioLog({ area: 'zip', op: 'save', outcome: 'fail', path, message: cancelled ? 'cancelled; what was written is removed' : (error as Error).message });
-    last = {
+    status.last = {
       path,
       files: 0,
-      bytesIn: progress?.bytesDone ?? 0,
+      bytesIn: status.progress?.bytesDone ?? 0,
       bytesOut: 0,
       finishedAt: new Date().toISOString(),
       cancelled,
@@ -122,9 +120,9 @@ async function zipTo(path: string, directory: string, files: string[], options: 
       missing: []
     };
   } finally {
-    running = false;
-    progress = null;
+    status.running = false;
+    status.progress = null;
     cancel = null;
   }
-  return last;
+  return status.last;
 }

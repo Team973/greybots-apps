@@ -1,17 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useSettingsStore } from '@/stores/settings-store';
+import { useSyncStore } from '@/stores/sync-store';
 import { maxDriveWorkers } from '@shared/settings';
 import { formatBytes, formatWhen } from '@/format';
-import type { OffloadStatus } from '@shared/offload';
 import {
   groupInfo,
   batchIndicator,
   transferIcons,
   type TransferProgress,
   type LibraryAction,
-  type LibraryState,
   type LogEntry,
   type Source,
   type Destination,
@@ -21,8 +20,9 @@ import {
 const router = useRouter();
 const store = useSettingsStore();
 const api = window.diagnostics;
-const state = shallowRef<LibraryState>();
-const robotSync = shallowRef<OffloadStatus>();
+const sync = useSyncStore();
+const state = computed(() => sync.view && { ...sync.view.library, files: sync.view.files });
+const robotSync = computed(() => sync.view?.robot);
 const working = ref(false);
 const stopping = ref(false);
 const error = ref('');
@@ -156,7 +156,7 @@ async function fetchAgain() {
   error.value = '';
   try {
     error.value = await api.startOffload(false);
-    if (!error.value) error.value = (await api.getOffloadStatus()).lastRun?.errors[0] ?? '';
+    if (!error.value) error.value = await sync.load().then(() => robotSync.value?.lastRun?.errors[0] ?? '');
   } catch (e) {
     error.value = String(e);
   } finally {
@@ -170,11 +170,10 @@ function reset() {
   folded.value.clear();
 }
 let mounted = true;
-let timer: ReturnType<typeof setInterval>;
-async function read() {
-  [state.value, robotSync.value] = await Promise.all([api.libraryState(), api.getOffloadStatus()]);
+const read = () => sync.load();
+watch(state, () => {
   if (location.value && !enabled(location.value)) location.value = '';
-}
+});
 async function act(action: LibraryAction) {
   working.value = true;
   error.value = '';
@@ -194,12 +193,10 @@ onMounted(async () => {
   await store.load();
   await read();
   if (!mounted) return;
-  timer = setInterval(() => read().catch((e) => (error.value = String(e))), 1000);
   if (!busy.value) await act({ kind: 'open' });
 });
 onUnmounted(() => {
   mounted = false;
-  clearInterval(timer);
 });
 function option(key: keyof StoreOptions, value: boolean) {
   if (value && ['drivePull', 'drivePush'].includes(key)) {
