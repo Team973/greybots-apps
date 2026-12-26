@@ -104,7 +104,18 @@ jobs:
       - run: npm run test:diagnostics
       - name: Set the version
         run: npm version ${{ needs.prepare.outputs.version }} --no-git-tag-version --allow-same-version --workspace apps/diagnostics
+      - name: Check for the Google client
+        shell: bash
+        env:
+          GOOGLE_DESKTOP_CLIENT: ${{ secrets.GOOGLE_DESKTOP_CLIENT }}
+        run: |
+          if [ -z "$GOOGLE_DESKTOP_CLIENT" ]; then
+            echo "::error::Add the GOOGLE_DESKTOP_CLIENT secret first (apps/diagnostics/docs/log-library.md), or nobody can sign in to Drive."
+            exit 1
+          fi
       - run: npm run dist:diagnostics
+        env:
+          GOOGLE_DESKTOP_CLIENT: ${{ secrets.GOOGLE_DESKTOP_CLIENT }}
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.os }}
