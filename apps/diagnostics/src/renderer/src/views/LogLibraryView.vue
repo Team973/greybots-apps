@@ -99,6 +99,12 @@ const counts = computed(() =>
       .map((s) => [s.id, storeCounts(state.value!.files, s.id)])
   )
 );
+// Nothing's planned from the robot while a download runs, so what's left of it
+// is counted from the download, for its card to read like the others.
+const robotPending = computed(() => {
+  const job = robotSync.value?.running && robotPull.value?.job;
+  return job ? job.filesTotal - job.filesDone : 0;
+});
 const stuck = computed(() => (active.value && counts.value[active.value]?.stuck) || []);
 // A log only on USB or Drive was coming here; one that's here was going.
 const stuckRoute = (f: LogEntry, name: string) =>
@@ -522,7 +528,9 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
               ⚠ {{ counts[s.id].stuck.length }} {{ counts[s.id].stuck.length === 1 ? 'needs' : 'need' }} attention
             </button>
           </div>
-          <small v-if="s.id === 'robot' && robotSync?.running">Downloading…</small>
+          <div v-if="s.id === 'robot' && robotSync?.running" class="gl-counts">
+            <span>{{ robotPending ? `↓ ${robotPending} pending pull` : 'Checking for logs…' }}</span>
+          </div>
           <small v-for="w in counts[s.id]?.waiting" :key="w.why" :title="w.names.join('\n')">
             {{ w.names.length }} waiting: {{ w.why }}
             <span v-for="name in w.names.slice(0, 2)" :key="name" class="gl-waiting-name">{{ name }}</span>
