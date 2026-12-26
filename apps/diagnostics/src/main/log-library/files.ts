@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as wait } from 'node:timers/promises';
 import { logPattern, type LogEntry, type Source } from '@shared/log-library';
 import { publishFile } from '../staged-file';
 
@@ -64,6 +65,10 @@ export async function targetPath(root: string, segments: string[]) {
   return join(folder, name);
 }
 
+// How long to wait between tries at replacing a file that's in use: about 5
+// seconds in all.
+const replaceWaits = [50, 100, 200, 400, 800, 1500, 2000];
+
 export async function receiveFile(
   target: string,
   source: AsyncIterable<Uint8Array>,
@@ -99,16 +104,20 @@ export async function receiveFile(
     if (replaces) {
       if (size <= replaces.bytes || start.digest('hex') !== replaces.hash)
         throw new ChecksumError('A different log by this name is already here. Both were kept.');
-      // It may have been pulled again from the robot meanwhile.
-      if ((await digest(target, signal).catch(() => '')) !== replaces.hash)
-        throw new ChecksumError('The shorter copy changed during the transfer. Refresh the library.');
-      await publishFile(tmp, target, file.bytes).catch((e: NodeJS.ErrnoException) => {
-        // Windows won't replace a file that's open.
-        if (['EPERM', 'EBUSY', 'EACCES'].includes(e.code ?? ''))
-          throw new LogFileError('The shorter copy is in use. Close it and try again.');
-        throw e;
-      });
-      return;
+      // Windows won't replace a file that's open. It's usually only being
+      // copied to another store or read for a report, so wait for that.
+      for (const ms of [...replaceWaits, 0]) {
+        // It may have been pulled again from the robot meanwhile.
+        if ((await digest(target, signal).catch(() => '')) !== replaces.hash)
+          throw new ChecksumError('The shorter copy changed during the transfer. Refresh the library.');
+        try {
+          return await publishFile(tmp, target, file.bytes);
+        } catch (e) {
+          if (!['EPERM', 'EBUSY', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+          if (!ms) throw new LogFileError('The shorter copy is in use. Close it and try again.');
+        }
+        await wait(ms, undefined, { signal });
+      }
     }
     if (
       await fs.lstat(target).then(
