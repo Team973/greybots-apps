@@ -12,6 +12,14 @@ import { join, resolve } from 'node:path';
 
 const here = import.meta.dirname;
 const src = resolve(here, '../src');
+// Vite's `?nodeWorker` imports: no test starts one.
+const workers = {
+  name: 'workers',
+  setup({ onResolve, onLoad }) {
+    onResolve({ filter: /\?nodeWorker$/ }, ({ path }) => ({ path, namespace: 'worker' }));
+    onLoad({ filter: /.*/, namespace: 'worker' }, () => ({ contents: "export default () => { throw new Error('No workers in tests.'); };" }));
+  }
+};
 const only = process.argv[2];
 const tests = readdirSync(here).filter((name) => name.endsWith('.test.ts') && (!only || name.includes(only))).sort();
 const out = mkdtempSync(join(tmpdir(), 'diagnostics-tests-'));
@@ -27,7 +35,10 @@ try {
       format: 'cjs',
       outfile,
       logLevel: 'warning',
-      alias: { '@shared': join(src, 'shared'), '@main': join(src, 'main') }
+      plugins: [workers],
+      // ssh2's native parts are optional: without them it uses Node's own.
+      external: ['*.node'],
+      alias: { '@shared': join(src, 'shared'), '@main': join(src, 'main'), electron: join(here, 'electron-stub.ts') }
     });
     const run = spawnSync(process.execPath, [outfile], { stdio: 'inherit' });
     if (run.status === 0) {

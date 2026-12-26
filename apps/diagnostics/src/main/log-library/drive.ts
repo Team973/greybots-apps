@@ -218,6 +218,18 @@ export class Drive {
     if (!response.body) throw Error('Empty Drive response.');
     return response.body;
   }
+  // Part of a file, to compare it with another without downloading it all.
+  async range(id: string, start: number, length: number) {
+    const response = await this.request(
+      api + 'files/' + encodeURIComponent(id) + '?alt=media&supportsAllDrives=true',
+      { headers: { Range: 'bytes=' + start + '-' + (start + length - 1) } }
+    );
+    if (response.status !== 206) {
+      await response.body?.cancel();
+      throw new LogFileError('Drive sent the whole file, not the part asked for.');
+    }
+    return Buffer.from(await response.arrayBuffer());
+  }
   async upload(
     folder: string,
     path: string,

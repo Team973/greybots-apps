@@ -11,6 +11,7 @@ import TextInput from '@greybots/common/components/TextInput.vue';
 import type { ConnectionReport } from '@shared/ipc';
 import type { OffloadProgress, OffloadStatus } from '@shared/offload';
 import { robotAddresses } from '@shared/robot-address';
+import { controllerProfiles } from '@shared/robot-controller';
 import ImportedLogsCard from '@/components/ImportedLogsCard.vue';
 import ImportLogsCard from '@/components/ImportLogsCard.vue';
 import SaveStatus from '@/components/SaveStatus.vue';
@@ -38,6 +39,14 @@ async function checkConnection() {
   }
 }
 
+// A SystemCore has no Turbo download. Before a login has said which
+// controller it is the button shows, and the main process checks.
+const turboOffered = computed(() => status.value?.controller !== 'systemcore');
+const connectedText = computed(() => {
+  const controller = status.value?.controller;
+  return `${controller ? `${controllerProfiles[controller].label} connected` : 'Connected'} at ${status.value?.robotHost}`;
+});
+
 // The main process does the downloading, and doesn't tell the window as it
 // goes; the window asks this often while the page is open, and more often
 // while a download runs, so its start shows straight away.
@@ -52,7 +61,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 const stageText = computed(() => {
   const now = status.value;
   if (!now?.running) return '';
-  if (now.looking.length) return `Looking for the robot at ${now.looking.join(', ')}…`;
+  if (now.looking.length) return `Looking for the robot at ${now.looking.length === 1 ? now.looking[0] : `${now.looking.length} addresses`}…`;
   if (now.stage === 'connecting' && now.robotHost) return `Logging in to the robot at ${now.robotHost}…`;
   return '';
 });
@@ -170,7 +179,7 @@ onUnmounted(() => clearTimeout(timer));
     <div class="card-head">
       <h2>Robot</h2>
       <template v-if="status">
-        <span v-if="status.robotHost" id="robot-status" class="badge ok">Connected at {{ status.robotHost }}</span>
+        <span v-if="status.robotHost" id="robot-status" class="badge ok">{{ connectedText }}</span>
         <span v-else id="robot-status" class="badge idle">No robot</span>
       </template>
     </div>
@@ -270,7 +279,7 @@ onUnmounted(() => clearTimeout(timer));
         <md-filled-button id="offload-now" :disabled="status.running" @click="offloadNow()">
           {{ status.running ? 'Downloading…' : 'Download now' }}
         </md-filled-button>
-        <md-outlined-button id="offload-turbo" :disabled="status.running" :title="turboHelp" @click="offloadNow(true)">Turbo download</md-outlined-button>
+        <md-outlined-button v-if="turboOffered" id="offload-turbo" :disabled="status.running" :title="turboHelp" @click="offloadNow(true)">Turbo download</md-outlined-button>
         <span v-if="status.running && status.runStartedAt" id="offload-since" class="hint small" :title="formatTime(status.runStartedAt)">since {{ formatWhen(status.runStartedAt) }}</span>
         <span v-if="startMessage" class="error-text">{{ startMessage }}</span>
       </div>
@@ -309,7 +318,7 @@ onUnmounted(() => clearTimeout(timer));
       </p>
       <p class="hint">
         Only these logs, and only those it's safe to: the newest log in each folder, the newest Hoot session, anything changed in
-        the last 5 minutes and logs still named FRC_TBD_ stay, in case they're still being written.
+        the last 5 minutes and logs still named FRC_TBD_ or WPILIB_TBD_ stay, in case they're still being written.
       </p>
       <div class="card-actions">
         <md-outlined-button id="clear-robot-start" :disabled="status.clearing || !status.robotHost" @click="openClear">

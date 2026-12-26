@@ -28,6 +28,10 @@ export interface OffloadJob {
   // Each file operation, for the transfer log (io-log.ts): pulled, skipped
   // (here already, too old) or failed, with why.
   onIo?: (entry: OffloadIo) => void;
+  // Every file found, as its folder is listed, before anything's decided.
+  onListed?: (files: FoundFile[]) => void;
+  // Only these are pulled: the rest are passed over without a word.
+  only?: Set<string>;
 }
 
 export interface OffloadIo {
@@ -313,7 +317,9 @@ export async function offloadLogs(
   const handle = async (root: string, files: FoundFile[]) => {
     progress.foldersListed += 1;
     const candidates: Download[] = [];
+    job.onListed?.(files);
     for (const file of files) {
+      if (job.only && !job.only.has(file.path)) continue;
       if (isUnnamedLog(file.name)) continue;
       const where = locationOf(root, file);
       if (!where) continue;

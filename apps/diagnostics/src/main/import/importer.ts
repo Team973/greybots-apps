@@ -20,7 +20,7 @@ import { pipeline } from 'node:stream/promises';
 
 import { hootBus, hootStartTime } from '@shared/hoot';
 import type { ImportedFile, ImportProgress, TeamSource } from '@shared/import';
-import { parseLogName } from '@shared/offload';
+import { isMacCompanion, parseLogName } from '@shared/offload';
 import { logPathSegments, type LogSource } from '@shared/storage-layout';
 import { indexKey, loadIndex, storeIndex } from '../offload/offload-index';
 import { listZip, openZipEntry, type ZipEntry } from './zip';
@@ -91,6 +91,7 @@ async function candidatesIn(paths: string[], problems: string[], pathBase?: stri
 
   const found: Candidate[] = [];
   for (const { path, shown } of files) {
+    if (isMacCompanion(path)) continue;
     const extension = extensionOf(path);
     if (extension === '.zip') {
       let entries: ZipEntry[];
@@ -101,7 +102,7 @@ async function candidatesIn(paths: string[], problems: string[], pathBase?: stri
         continue;
       }
       for (const entry of entries) {
-        if (!sources[extensionOf(entry.name)]) continue;
+        if (!sources[extensionOf(entry.name)] || isMacCompanion(entry.name)) continue;
         found.push({
           name: entry.name.slice(entry.name.lastIndexOf('/') + 1),
           from: `${path} › ${entry.name}`,

@@ -1,6 +1,6 @@
 import { createReadStream, promises as fs } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { dialog } from 'electron';
+import { app, dialog } from 'electron';
 import {
   defaults,
   type Destination,
@@ -9,30 +9,32 @@ import {
   type Source,
   type StoreOptions
 } from '@shared/log-library';
-import { robotLogLocations, robotFolderName, parseLogName } from '@shared/offload';
+import { robotFolderName, parseLogName } from '@shared/offload';
 import { filesOfLogs, usbImportFolders, usbExportFolder } from '@shared/usb';
 import { logPathSegments } from '@shared/storage-layout';
 import { dataDirectory, ensureStorageLayout } from '../storage';
 import { signalLogs } from '../signals-service';
 import { loadSettings, storeSettings, watchUploadWorkers } from '../settings-store';
-import { offloadStatus } from '../offload-service';
-import { usbStatus } from '../usb-service';
-import { LocalReader, SftpReader } from '../offload/readers';
+import { lastRobotListing, listRobotLogs, liveLogFetched, offloadStatus, onLogsReady } from '../offload-service';
+import { onUsbDrives, usbStatus } from '../usb-service';
+import { LocalReader } from '../offload/readers';
 import { importExtensions } from '../import/importer';
 import {
   LogFileError,
   addFile,
   checkName,
   fileDetails,
-  publicEntry,
   receiveFile,
   targetPath,
   type RecordFile
 } from './files';
 import { ioLog } from '../io-log';
+import { afterNewLogs, logIdsNow } from '../reports';
+import { findVersions, publicEntries } from './versions';
 import { failureCode, runBatch } from './batch';
 import { DriveIndex, type Drive } from './drive';
 import { connection, drive, isGoogleSaved, restoreGoogle, saveGoogle, signIn } from './google';
+import { findFolder, insideDrive, loadUsbMemory, markFolder, saveUsbMemory, type UsbMemory } from './usb-memory';
 
 const state: LibraryState = {
   files: [],
@@ -56,9 +58,12 @@ let savingStop: Promise<void> | undefined;
 let driveIndex = new DriveIndex();
 let lastDriveSync = 0;
 let needsLocalRefresh = false;
+// Logs have come from the robot, or finished, since the last inventory.
+let logsCame = false;
 let rootConfig = '';
 let records = new Map<string, RecordFile>();
-// USB writes are authorized for one chosen folder for this app session only.
+// The chosen USB folder while it's plugged in: the only one written to. Found
+// again by its ID after that (usb-memory.ts), never by its path alone.
 let volume: { path: string; dev: number; ino: number } | undefined;
 let ready: Promise<void> | undefined;
 const initialize = () =>
@@ -73,18 +78,25 @@ export function libraryBusy() {
 }
 export async function libraryState() {
   await initialize();
+  if (memory === undefined) memory = await loadUsbMemory(memoryFile());
   const settings = await loadSettings();
   const session = connection();
   const directory = dataDirectory(settings);
   if (directory !== rootConfig) {
     rootConfig = directory;
     state.transfers = [];
-    state.options.usbPush = false;
+    // The folder goes with the data folder it was chosen for.
+    volume = undefined;
     driveIndex = new DriveIndex();
     lastDriveSync = 0;
     records.clear();
     state.files = [];
     state.checked = {};
+  }
+  state.options.usbPush = !!memory?.push && memory.directory === directory;
+  for (const file of state.files) {
+    const local = records.get(file.key)?.local;
+    file.live = local && liveLogFetched(local);
   }
   return Object.assign(state, {
     directory,
@@ -104,21 +116,41 @@ export async function libraryState() {
     }
   });
 }
+const memoryFile = () => join(app.getPath('userData'), 'usb-folder.json');
+let memory: UsbMemory | null | undefined;
+async function rememberUsb(next: UsbMemory) {
+  memory = next;
+  await saveUsbMemory(memoryFile(), next);
+}
+async function volumeHere() {
+  const stat = volume && (await fs.lstat(volume.path).catch(() => null));
+  return !!stat?.isDirectory() && stat.dev === volume?.dev && stat.ino === volume?.ino;
+}
+// Takes up the remembered USB folder again when its stick is plugged in.
+async function reconnectUsb() {
+  if (await volumeHere()) return;
+  volume = undefined;
+  if (!memory || memory.directory !== state.directory) return;
+  const path = await findFolder(memory, usbStatus().drives.map((d) => d.root));
+  const stat = path && (await fs.lstat(path).catch(() => null));
+  if (!path || !stat || !stat.isDirectory()) return;
+  volume = { path, dev: stat.dev, ino: stat.ino };
+  ioLog({ area: 'library', op: 'usb reconnected', outcome: 'ok', message: 'push ' + (memory.push ? 'on' : 'off') });
+}
 async function checkVolume() {
-  if (!volume) throw Error('Choose a USB folder first.');
-  const stat = await fs.lstat(volume.path).catch(() => null);
-  if (!stat?.isDirectory() || stat.dev !== volume.dev || stat.ino !== volume.ino) {
-    state.options.usbPush = false;
-    throw Error('USB folder disconnected or changed. Choose it again.');
-  }
-  return volume.path;
+  // Not part way through copying: what was found on it may have changed.
+  if (!usbCopying) await reconnectUsb();
+  if (volume && (await volumeHere())) return volume.path;
+  if (!volume && !memory) throw Error('Choose a USB folder first.');
+  volume = undefined;
+  throw Error('USB folder disconnected.');
 }
 function overlaps(a: string, b: string) {
   const path = relative(a, b);
   return path === '' || (!path.startsWith('..' + sep) && path !== '..' && !isAbsolute(path));
 }
 
-async function selectUSB() {
+async function selectUSB(allowed = () => true) {
   const { filePaths } = await dialog.showOpenDialog({
     title: 'Choose USB root or backup folder',
     properties: ['openDirectory']
@@ -129,11 +161,22 @@ async function selectUSB() {
   const local = await fs.realpath(state.directory);
   if (overlaps(local, path) || overlaps(path, local)) throw Error('Select a USB folder outside local storage.');
   const { dev, ino } = await fs.stat(path);
+  if (!allowed()) throw Error('Logs are being copied to or from USB. Stop that first.');
   volume = { path, dev, ino };
-  state.options.usbPush = false;
+  const inside = insideDrive(path, usbStatus().drives.map((d) => d.root));
+  try {
+    const id = await markFolder(path);
+    const push = memory?.id === id && memory.directory === state.directory && memory.push;
+    await rememberUsb({ id, path, inside, push, directory: state.directory });
+  } catch {
+    volume = undefined;
+    throw Error("Could not write to that USB folder. It may be read-only or full.");
+  }
 }
 
 async function inventory(signal: AbortSignal, remote: boolean, client: Drive, reason: string) {
+  logsCame = false;
+  usbMoved = false;
   const settings = await loadSettings();
   const files = new Map<string, RecordFile>();
   // Build the replacement off-screen so the table and filters don't
@@ -155,7 +198,7 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive, re
         ioLog({ area: 'library', op: source + ' scan', outcome: 'fail', message: failureCode(e) });
     }
     state.driveActivity = undefined;
-    if (!state.files.length && source === 'local') state.files = Array.from(files.values(), publicEntry);
+    if (!state.files.length && source === 'local') state.files = publicEntries(files);
   };
   await scan('local', async () => {
     const seen = new Set<string>();
@@ -204,35 +247,27 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive, re
         }
       }
     });
-  if (remote && state.options.robot)
+  // A background sync goes by the robot's last listing (kept up to date while
+  // it's connected) rather than logging in to it again, as does one while
+  // logs are coming from it.
+  if (state.options.robot && (remote || lastRobotListing()))
     await scan('robot', async () => {
-      const status = offloadStatus();
-      if (!status.robotHost || status.running)
-        throw Error(status.running ? 'Robot download running.' : 'Robot disconnected.');
-      const reader = await SftpReader.connect(status.robotHost);
-      try {
-        const known = new Map([...files.values()].map((f) => [f.name + '|' + f.bytes, f]));
-        for (const loc of robotLogLocations.filter((l) =>
-          l.extensions.some((x) => importExtensions.includes(x))
-        )) {
-          for (const dir of loc.directories) {
-            signal.throwIfAborted();
-            await reader.walk(dir, loc.extensions, loc.depth, (found) => {
-              for (const f of found) {
-                const prior = known.get(f.name + '|' + f.size);
-                addFile(files, 'robot', f.path, {
-                  name: f.name,
-                  bytes: f.size,
-                  robot: robotFolderName(settings),
-                  recorded: f.modified.toISOString(),
-                  hash: prior?.robot === robotFolderName(settings) ? prior.hash : undefined
-                });
-              }
-            });
-          }
-        }
-      } finally {
-        reader.close();
+      const { robotHost, running } = offloadStatus();
+      if (!robotHost) throw Error('Robot disconnected.');
+      if (remote && !running) await listRobotLogs(settings, robotHost);
+      const listing = lastRobotListing();
+      if (!listing) throw Error('Robot download running.');
+      const robot = robotFolderName(settings);
+      const known = new Map([...files.values()].map((f) => [f.name + '|' + f.bytes, f]));
+      for (const f of listing.files) {
+        const prior = known.get(f.name + '|' + f.size);
+        addFile(files, 'robot', f.path, {
+          name: f.name,
+          bytes: f.size,
+          robot,
+          recorded: f.modified.toISOString(),
+          hash: prior?.robot === robot ? prior.hash : undefined
+        });
       }
     });
   if (state.options.drive)
@@ -268,9 +303,18 @@ async function inventory(signal: AbortSignal, remote: boolean, client: Drive, re
       }
     });
   signal.throwIfAborted();
+  state.busy = 'Comparing versions…';
+  await findVersions(
+    files,
+    {
+      path: (f) => (f.local ? join(state.directory, f.local) : f.usb ?? null),
+      range: (id, start, length) => client.range(id, start, length)
+    },
+    signal
+  );
   records = files;
   state.checked = checked;
-  state.files = Array.from(files.values(), publicEntry);
+  state.files = publicEntries(files);
 }
 
 async function transfer(
@@ -283,79 +327,144 @@ async function transfer(
   if (!state.options[store] || !state.checked[store] || !state.checked.local) return;
   signal.throwIfAborted();
   const pull = direction === 'pull';
-  await runBatch(
-    records,
-    store,
-    direction,
-    keys,
-    signal,
-    (progress) => {
-      // Retain successful batch metrics during idle checks. Supersede a
-      // previous cancellation or error once a scan confirms nothing is left.
-      if (
-        !keys &&
-        !progress.total &&
-        state.transfers.some(
-          (p) =>
-            p.store === store &&
-            p.direction === direction &&
-            p.status === 'completed' &&
-            !p.failed &&
-            !p.unavailable
+  // Local logs replaced by a longer version.
+  const grown: string[] = [];
+  try {
+    await runBatch(
+      records,
+      store,
+      direction,
+      keys,
+      signal,
+      (progress) => {
+        // Retain successful batch metrics during idle checks. Supersede a
+        // previous cancellation or error once a scan confirms nothing is left.
+        if (
+          !keys &&
+          !progress.total &&
+          state.transfers.some(
+            (p) =>
+              p.store === store &&
+              p.direction === direction &&
+              p.status === 'completed' &&
+              !p.failed &&
+              !p.unavailable
+          )
         )
-      )
-        return;
-      state.driveActivity = store === 'drive' ? direction : undefined;
-      state.transfers = [
-        progress,
-        ...state.transfers.filter((p) => p.store !== store || p.direction !== direction)
-      ];
-      state.busy = (pull ? 'Pulling from ' : 'Pushing to ') + (store === 'drive' ? 'Google Drive' : 'USB');
-    },
-    ioLog,
-    async (f, update) => {
-      if (!f.hash) throw new LogFileError('Missing SHA-256 checksum.');
-      checkName(f.name);
-      if (pull) {
-        const kind = /\.wpilog$/i.test(f.name)
-          ? 'roborio'
-          : /\.hoot$/i.test(f.name)
-            ? 'ctre-hoot'
-            : 'driver-station';
-        const day = parseLogName(f.name).recorded ?? new Date(f.recorded);
-        const parts =
-          store === 'drive' && f.driveFolders
-            ? [...f.driveFolders, f.name]
-            : logPathSegments(f.robot, day, kind, f.name);
-        const path = await targetPath(state.directory, parts);
-        update(0, 'download');
-        const stream = store === 'drive' ? await client.download(f.drive!) : createReadStream(f.usb!);
-        await receiveFile(path, stream, f, signal, update);
-        f.local = relative(state.directory, path).split(sep).join('/');
-      } else {
-        const path = join(state.directory, f.local!);
-        if (store === 'drive') {
-          const folder = connection()?.folder;
-          if (!folder?.writable) throw Error('Choose a writable folder.');
-          update(0, 'create folders');
-          const parts = f.local!.split('/');
-          const name = parts.pop()!;
-          checkName(name);
-          const parent = await client.ensureFolders(folder.id, parts);
-          await client.upload(parent, path, name, f.robot, f.bytes, f.hash, update);
+          return;
+        state.driveActivity = store === 'drive' ? direction : undefined;
+        state.transfers = [
+          progress,
+          ...state.transfers.filter((p) => p.store !== store || p.direction !== direction)
+        ];
+        state.busy = (pull ? 'Pulling from ' : 'Pushing to ') + (store === 'drive' ? 'Google Drive' : 'USB');
+      },
+      ioLog,
+      async (f, update) => {
+        if (!f.hash) throw new LogFileError('Missing SHA-256 checksum.');
+        checkName(f.name);
+        if (pull) {
+          const kind = /\.wpilog$/i.test(f.name)
+            ? 'roborio'
+            : /\.hoot$/i.test(f.name)
+              ? 'ctre-hoot'
+              : 'driver-station';
+          const day = parseLogName(f.name).recorded ?? new Date(f.recorded);
+          const parts =
+            store === 'drive' && f.driveFolders
+              ? [...f.driveFolders, f.name]
+              : logPathSegments(f.robot, day, kind, f.name);
+          // A shorter version here is replaced where it is.
+          const shorter = [...records.values()].find((r) => r.longer === f.key && r.local);
+          const path = await targetPath(state.directory, shorter?.local!.split('/') ?? parts);
+          update(0, 'download');
+          const stream = store === 'drive' ? await client.download(f.drive!) : createReadStream(f.usb!);
+          await receiveFile(path, stream, f, signal, update, shorter);
+          f.local = relative(state.directory, path).split(sep).join('/');
+          if (shorter) {
+            grown.push(f.local);
+            shorter.local = undefined;
+            shorter.session = undefined;
+            shorter.copies = shorter.copies.filter((c) => c !== 'local');
+          }
         } else {
-          const root = await checkVolume();
-          const target = await targetPath(root, [usbExportFolder, ...f.local!.split('/')]);
-          await receiveFile(target, createReadStream(path), f, signal, update);
+          const path = join(state.directory, f.local!);
+          if (store === 'drive') {
+            const folder = connection()?.folder;
+            if (!folder?.writable) throw Error('Choose a writable folder.');
+            update(0, 'create folders');
+            const parts = f.local!.split('/');
+            const name = parts.pop()!;
+            checkName(name);
+            const parent = await client.ensureFolders(folder.id, parts);
+            await client.upload(parent, path, name, f.robot, f.bytes, f.hash, update);
+          } else {
+            const root = await checkVolume();
+            const target = await targetPath(root, [usbExportFolder, ...f.local!.split('/')]);
+            const shorter = [...records.values()].find((r) => r.longer === f.key && r.usb === target);
+            await receiveFile(target, createReadStream(path), f, signal, update, shorter);
+            f.usb = target;
+            if (shorter) {
+              shorter.usb = undefined;
+              shorter.copies = shorter.copies.filter((c) => c !== 'usb');
+            }
+          }
         }
-      }
-      f.copies.push(pull ? 'local' : store);
-      if (pull) needsLocalRefresh = true;
-    },
-    (await loadSettings()).driveUploadWorkers,
-    watchUploadWorkers
-  );
+        f.copies.push(pull ? 'local' : store);
+        if (pull) needsLocalRefresh = true;
+      },
+      (await loadSettings()).driveUploadWorkers,
+      watchUploadWorkers,
+      // During a download, which logs are isn't known yet.
+      (f) => offloadStatus().running || !!liveLogFetched(f.local!)
+    );
+  } finally {
+    // Even if the batch was stopped: what Signals has of them is out of
+    // date, and so are their reports.
+    if (grown.length)
+      loadSettings()
+        .then(async (settings) => afterNewLogs(await logIdsNow(settings), 'import', grown))
+        .catch((error) => console.error(error));
+  }
   state.driveActivity = undefined;
+}
+
+// Logs are being copied to or from the USB folder.
+let usbCopying = false;
+// The USB folder or its Push changed while something else was going on: what
+// that found on USB may be another folder's, so it's looked at afresh after.
+let usbChanged = false;
+// A drive has been plugged in or pulled out since the last inventory.
+let usbMoved = false;
+async function copyUsb(client: ReturnType<typeof drive>, direction: 'pull' | 'push', signal: AbortSignal, keys?: string[]) {
+  if (usbChanged) return;
+  usbCopying = true;
+  try {
+    await transfer(client, 'usb', direction, signal, keys);
+  } finally {
+    usbCopying = false;
+  }
+}
+
+// Choosing the USB folder and switching its Push needn't wait for a check of
+// the logs, which can take minutes on a slow stick.
+async function changeUsb(action: LibraryAction) {
+  await libraryState();
+  if (action.kind === 'usbFolder') {
+    if (usbCopying) throw Error('Logs are being copied to or from USB. Stop that first.');
+    const before = volume;
+    await selectUSB(() => !usbCopying);
+    if (volume === before) return;
+  } else if (action.kind === 'option') {
+    await setOption('usbPush', action.value);
+    ioLog({ area: 'library', op: 'store option', outcome: 'ok', message: 'usbPush ' + (action.value ? 'on' : 'off') });
+    if (!action.value) {
+      if (usbCopying) controller?.abort();
+      return;
+    }
+  }
+  if (controller) usbChanged = true;
+  else void tick();
 }
 
 async function setOption(key: keyof StoreOptions, value: boolean) {
@@ -367,6 +476,7 @@ async function setOption(key: keyof StoreOptions, value: boolean) {
   }
   if (key === 'usbPush') {
     if (value) await checkVolume();
+    if (memory) await rememberUsb({ ...memory, push: value });
     state.options.usbPush = value;
     return;
   }
@@ -388,9 +498,8 @@ type DriveSwitch = 'drive' | 'drivePush' | 'drivePull';
 function hideDrive() {
   delete state.checked.drive;
   delete state.errors.drive;
-  state.files = state.files
-    .map((f) => ({ ...f, copies: f.copies.filter((c) => c !== 'drive') }))
-    .filter((f) => f.copies.length);
+  // With no inventory yet, what's shown is only what's on this computer.
+  if (records.size) state.files = publicEntries(records, 'drive');
 }
 
 async function stopDrive(key: DriveSwitch) {
@@ -425,6 +534,8 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
     controller?.abort();
     return;
   }
+  if (action !== 'automatic' && (action.kind === 'usbFolder' || (action.kind === 'option' && action.key === 'usbPush')))
+    return changeUsb(action);
   if (controller) {
     if (action === 'automatic' || action.kind === 'open') return;
     if (
@@ -439,9 +550,11 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
   }
   controller = new AbortController();
   const { signal } = controller;
+  usbChanged = false;
   state.busy = 'Checking log library…';
   try {
     await libraryState();
+    if ((await loadSettings()).usbLibrary) await reconnectUsb();
     // A long transfer can finish just before the next scheduled check.
     // Don't immediately launch another scan when the library is reopened.
     const syncedRecently = Date.now() - lastDriveSync < 30000;
@@ -455,6 +568,10 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
     if (action === 'automatic') {
       const s = await loadSettings();
       if (
+        // With nowhere to sync to, still to show them, once there's a table.
+        !(logsCame && state.checked.local) &&
+        // Nor what's on a drive that has come or gone.
+        !(usbMoved && s.usbLibrary && state.checked.local) &&
         !(state.options.drive && !syncedRecently && (state.options.drivePull || state.options.drivePush)) &&
         !(volume && s.usbLibrary && (state.options.usbPush || s.usbAutoImport))
       )
@@ -482,7 +599,6 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
           directory: state.directory
         });
       }
-      if (action.kind === 'usbFolder') await selectUSB();
       if (action.kind === 'option') {
         await setOption(action.key, action.value);
         ioLog({
@@ -527,8 +643,8 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
       if (state.options.drivePush) await transfer(client, 'drive', 'push', signal);
     }
     if (action === 'automatic') {
-      if (volume && (await loadSettings()).usbAutoImport) await transfer(client, 'usb', 'pull', signal);
-      if (state.options.usbPush) await transfer(client, 'usb', 'push', signal);
+      if (volume && (await loadSettings()).usbAutoImport) await copyUsb(client, 'pull', signal);
+      if (state.options.usbPush) await copyUsb(client, 'push', signal);
     } else if (action.kind === 'transfer') {
       if (
         !['drive', 'usb'].includes(action.store) ||
@@ -536,7 +652,10 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
         !Array.isArray(action.keys)
       )
         throw Error('Invalid transfer.');
-      await transfer(client, action.store, action.direction, signal, action.keys);
+      if (action.store === 'usb') {
+        if (usbChanged) throw Error('The USB folder changed. Try again once its logs have been checked.');
+        await copyUsb(client, action.direction, signal, action.keys);
+      } else await transfer(client, action.store, action.direction, signal, action.keys);
     }
     signal.throwIfAborted();
     // Copies are already reflected in the visible entries. Only downloaded
@@ -548,7 +667,7 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
         for (const path of filesOfLogs([session])) sessions.set(path, session.id);
       }
       for (const file of records.values()) if (file.local) file.session = sessions.get(file.local);
-      state.files = Array.from(records.values(), publicEntry);
+      state.files = publicEntries(records);
     }
     if (driveSync && state.checked.drive && state.checked.local) lastDriveSync = Date.now();
     if (action !== 'automatic' && action.kind === 'transfer') {
@@ -576,13 +695,29 @@ export async function libraryAction(action: LibraryAction | 'automatic') {
     if (savingStop) await savingStop.catch(() => {});
     controller = undefined;
     state.busy = '';
+    // They came while this was going on, too late for it.
+    if (usbChanged) setTimeout(tick, 0);
+    else if (logsCame && !offloadStatus().running) setTimeout(tick, 5000);
   }
 }
+const tick = () =>
+  libraryAction('automatic').catch((e) => {
+    if (e.name !== 'AbortError') state.errors.local = e.message;
+  });
 export function startLibrary() {
-  const tick = () =>
-    libraryAction('automatic').catch((e) => {
-      if (e.name !== 'AbortError') state.errors.local = e.message;
-    });
+  // Logs that have just come in, or finished, are pushed on straight away.
+  onLogsReady(() => {
+    logsCame = true;
+    void tick();
+  });
+  // A USB stick plugged in: if it's the one last used, that carries on. Or
+  // pulled out: shown so.
+  onUsbDrives(() => {
+    if (!memory && !volume) return;
+    usbMoved = true;
+    if (controller) usbChanged = true;
+    else void tick();
+  });
   setInterval(tick, 120000);
   setTimeout(tick, 30000);
 }

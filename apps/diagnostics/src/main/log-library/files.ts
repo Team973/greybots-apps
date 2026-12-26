@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
+import { createReadStream, promises as fs } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { logPattern, type LogEntry, type Source } from '@shared/log-library';
@@ -12,8 +12,11 @@ export interface RecordFile extends LogEntry {
   drive?: string;
   driveFolders?: string[];
   usb?: string;
+  // The key of the longest version of this log, when this copy is only the
+  // start of it (versions.ts).
+  longer?: string;
 }
-export const publicEntry = ({ local, drive, driveFolders, usb, ...entry }: RecordFile) => entry;
+export const publicEntry = ({ local, drive, driveFolders, usb, longer, ...entry }: RecordFile) => entry;
 export function addFile(
   map: Map<string, RecordFile>,
   source: Source,
@@ -75,13 +78,18 @@ export async function receiveFile(
   source: AsyncIterable<Uint8Array>,
   file: Pick<LogEntry, 'bytes' | 'hash'>,
   signal: AbortSignal,
-  progress?: (bytes: number) => void
+  progress?: (bytes: number) => void,
+  // The shorter version already at `target`, to replace: only once every
+  // byte of it has been seen at the start of this one.
+  replaces?: Pick<LogEntry, 'bytes' | 'hash'>
 ) {
   const tmp = join(dirname(target), randomUUID() + '.partial');
   const hash = createHash('sha256');
+  const start = createHash('sha256');
   let size = 0;
   async function* verified() {
     for await (const chunk of source) {
+      if (replaces && size < replaces.bytes) start.update(chunk.subarray(0, replaces.bytes - size));
       size += chunk.length;
       if (size > file.bytes) throw new LogFileError('File grew during transfer.');
       hash.update(chunk);
@@ -91,9 +99,26 @@ export async function receiveFile(
     if (size !== file.bytes || hash.digest('hex') !== file.hash)
       throw new LogFileError('Incomplete file or checksum mismatch.');
   }
+  // Opened first: a stream opens its file later, which could be after a
+  // failure had already cleaned up.
+  const out = await fs.open(tmp, 'wx');
   try {
-    await pipeline(verified(), createWriteStream(tmp, { flags: 'wx' }), { signal });
+    await pipeline(verified(), out.createWriteStream(), { signal });
     signal.throwIfAborted();
+    if (replaces) {
+      if (size <= replaces.bytes || start.digest('hex') !== replaces.hash)
+        throw new LogFileError('A different log by this name is already here. Both were kept.');
+      // It may have been pulled again from the robot meanwhile.
+      if ((await digest(target, signal).catch(() => '')) !== replaces.hash)
+        throw new LogFileError('The shorter copy changed during the transfer. Refresh the library.');
+      await publishFile(tmp, target, file.bytes).catch((e: NodeJS.ErrnoException) => {
+        // Windows won't replace a file that's open.
+        if (['EPERM', 'EBUSY', 'EACCES'].includes(e.code ?? ''))
+          throw new LogFileError('The shorter copy is in use. Close it and try again.');
+        throw e;
+      });
+      return;
+    }
     if (
       await fs.lstat(target).then(
         () => true,
@@ -103,9 +128,10 @@ export async function receiveFile(
         }
       )
     )
-      throw new LogFileError('A file already exists here. Refresh the library.');
+      throw new LogFileError('A different file by this name already exists here. Both were kept.');
     await publishFile(tmp, target, file.bytes);
   } finally {
+    await out.close().catch(() => {});
     await fs.rm(tmp, { force: true }).catch(() => {});
   }
 }

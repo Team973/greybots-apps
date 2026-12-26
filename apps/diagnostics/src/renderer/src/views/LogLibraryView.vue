@@ -3,7 +3,8 @@ import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { useRouter } from 'vue-router';
 import { useSettingsStore } from '@/stores/settings-store';
 import { maxDriveWorkers } from '@shared/settings';
-import { formatBytes } from '@/format';
+import { formatBytes, formatWhen } from '@/format';
+import type { OffloadStatus } from '@shared/offload';
 import {
   groupInfo,
   batchIndicator,
@@ -21,6 +22,7 @@ const router = useRouter();
 const store = useSettingsStore();
 const api = window.diagnostics;
 const state = shallowRef<LibraryState>();
+const robotSync = shallowRef<OffloadStatus>();
 const working = ref(false);
 const stopping = ref(false);
 const error = ref('');
@@ -76,7 +78,9 @@ function summary(id: Source) {
   return !enabled(id)
     ? 'Off · Hidden from library'
     : !state.value?.checked[id]
-      ? 'Not connected'
+      ? id === 'robot' && state.value?.robotHost
+        ? 'Connected · Logs not listed yet'
+        : 'Not connected'
       : countFiles(files.length) + ' · ' + sum(files);
 }
 const files = computed(() => {
@@ -124,6 +128,7 @@ function select(files: LogEntry[]) {
 function presence(files: LogEntry[], id: Source) {
   if (!state.value?.checked[id]) return '?';
   const n = files.filter((f) => f.copies.includes(id)).length;
+  if (files.length === 1 && !n && files[0].older?.includes(id)) return '◐';
   return files.length === 1
     ? n
       ? id === 'robot'
@@ -132,9 +137,32 @@ function presence(files: LogEntry[], id: Source) {
       : '—'
     : (n === files.length ? '✓ ' : '') + n + ' / ' + files.length;
 }
+// This computer has none of it, or only a shorter version.
+const downloadable = (f: LogEntry) =>
+  !f.copies.includes('local') &&
+  (f.copies.includes('drive') || f.copies.includes('usb')) &&
+  (!f.session || !!f.older?.includes('local'));
 function open(files: LogEntry[]) {
   const log = files.find((f) => f.session && /\.wpilog$/i.test(f.name)) || files.find((f) => f.session);
   if (log) router.push({ name: 'signals', query: { log: log.session } });
+}
+// A log the robot's still writing: fetched again only when asked, and pushed
+// by itself once it's finished or the robot's gone.
+const liveHelp =
+  "What's here is the log as it was when last fetched. It's pushed automatically once it's finished, or the robot has been disconnected for a minute.";
+const liveSince = (files: LogEntry[]) => files.map((f) => f.live).find(Boolean);
+async function fetchAgain() {
+  working.value = true;
+  error.value = '';
+  try {
+    error.value = await api.startOffload(false);
+    if (!error.value) error.value = (await api.getOffloadStatus()).lastRun?.errors[0] ?? '';
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    working.value = false;
+  }
+  if (!error.value) await act({ kind: 'refresh' });
 }
 function reset() {
   search.value = year.value = event.value = robot.value = '';
@@ -144,7 +172,7 @@ function reset() {
 let mounted = true;
 let timer: ReturnType<typeof setInterval>;
 async function read() {
-  state.value = await api.libraryState();
+  [state.value, robotSync.value] = await Promise.all([api.libraryState(), api.getOffloadStatus()]);
   if (location.value && !enabled(location.value)) location.value = '';
 }
 async function act(action: LibraryAction) {
@@ -174,17 +202,39 @@ onUnmounted(() => {
   clearInterval(timer);
 });
 function option(key: keyof StoreOptions, value: boolean) {
-  if (value && ['drivePull', 'drivePush', 'usbPush'].includes(key)) {
+  if (value && ['drivePull', 'drivePush'].includes(key)) {
     const target =
       key === 'drivePull'
         ? 'Download all missing Drive logs to this computer'
-        : key === 'drivePush'
-          ? 'Back up all local logs to the selected Google Drive folder'
-          : 'Back up all local logs to the selected USB folder';
+        : 'Back up all local logs to the selected Google Drive folder';
     if (!confirm(target + ' automatically, including future logs?')) return;
   }
   if (busy.value && !value) return interrupt({ kind: 'option', key, value });
   return act({ kind: 'option', key, value });
+}
+// Push to USB needs a folder, chosen each session: asked for here rather
+// than leaving the box greyed out.
+async function usbPush(value: boolean) {
+  if (value && !state.value?.usbFolder) {
+    await changeUsb({ kind: 'usbFolder' });
+    if (!state.value?.usbFolder) return;
+  }
+  if (value && !confirm('Back up all local logs to the selected USB folder automatically, including future logs, whenever this USB drive is plugged in?')) return;
+  return changeUsb({ kind: 'option', key: 'usbPush', value });
+}
+// Not held up by a check of the logs, which can take minutes.
+const usbChanging = ref(false);
+async function changeUsb(action: LibraryAction) {
+  usbChanging.value = true;
+  error.value = '';
+  try {
+    await api.libraryAction(action);
+  } catch (e) {
+    error.value = String(e).replace(/^.*?Error: (?:Error: )?/, '');
+  } finally {
+    await read();
+    usbChanging.value = false;
+  }
 }
 const savingWorkers = ref(false);
 async function setWorkers(event: Event) {
@@ -201,6 +251,59 @@ async function setWorkers(event: Event) {
     savingWorkers.value = false;
   }
 }
+const clock = (iso: string) => new Date(iso).toLocaleTimeString();
+// When a store was last looked in, and when the transfer described ended:
+// a look that finds nothing to do leaves that as it was.
+function transferTimes(p: TransferProgress) {
+  const checked = state.value?.checked[p.store];
+  return (checked ? ' · Last checked ' + clock(checked) : '') + (p.total ? ' · Last transfer ' + clock(p.updated) : '');
+}
+// Logs coming from the robot, alongside the transfers to and from the other
+// stores: the fetch under way, or how the last one went.
+const robotPull = computed(() => {
+  const now = robotSync.value;
+  if (!now || !enabled('robot')) return undefined;
+  const kind = (automatic: boolean) => (automatic ? 'Automatic' : 'Manual');
+  if (now.running) {
+    const job = now.jobs.find((j) => j.label === 'From the robot');
+    const seconds = now.runStartedAt ? (Date.now() - Date.parse(now.runStartedAt)) / 1000 : 0;
+    return {
+      icon: transferIcons.running,
+      title: kind(now.runAutomatic) + ' · ' + (job ? job.active.length + ' active' : 'Connecting…'),
+      detail: job?.bytesDone ? seconds.toFixed(1) + ' s' : '',
+      job,
+      counts: job
+        ? job.filesDone + ' of ' + job.filesTotal + ' fetched' + (job.searching ? ' so far' : '') +
+          ' · ' + (job.filesFound - job.filesTotal) + ' already here'
+        : '',
+      errors: []
+    };
+  }
+  const last = now.lastRun;
+  // One that found no robot has nothing to say here.
+  if (!last?.host) return undefined;
+  const seconds = (Date.parse(last.finishedAt) - Date.parse(last.startedAt)) / 1000;
+  const failed = last.errors.length > 0;
+  return {
+    icon: failed ? transferIcons.attention : transferIcons.complete,
+    title:
+      kind(last.automatic) +
+      ' · ' +
+      (last.interrupted ? 'Interrupted' : failed ? 'Finished with errors' : last.copied ? 'completed' : 'Up to date'),
+    detail:
+      (now.scannedAt ? 'Last scanned ' + clock(now.scannedAt) + ' · ' : '') +
+      'Last fetch ' +
+      clock(last.finishedAt) +
+      (last.bytes && seconds > 0
+        ? ' · ' + seconds.toFixed(1) + ' s · ' + formatBytes(Math.round(last.bytes / seconds)) + '/s average'
+        : ''),
+    job: undefined,
+    counts:
+      last.copied + ' fetched (' + formatBytes(last.bytes) + ') · ' + last.skipped + ' already here' +
+      (last.tooOld ? ' · ' + last.tooOld + ' too old' : ''),
+    errors: last.errors
+  };
+});
 function transferRate(p: TransferProgress) {
   const seconds = (p.status === 'running' ? Date.now() - p.started : p.elapsedMs) / 1000;
   const bytes = p.completedBytes + p.active.reduce((sum, file) => sum + file.bytes, 0);
@@ -303,9 +406,10 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
             <label v-if="s.id === 'usb'"
               ><input
                 type="checkbox"
-                :disabled="busy || !enabled(s.id) || !state.usbFolder"
+                :disabled="usbChanging || !enabled(s.id)"
+                :title="state.usbFolder ? '' : 'Asks for a USB folder first'"
                 :checked="state.options.usbPush"
-                @click.prevent="option('usbPush', !state.options.usbPush)"
+                @click.prevent="usbPush(!state.options.usbPush)"
               />↑ Push</label
             >
           </template>
@@ -386,10 +490,11 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
               <p>{{ state.usbFolder || 'Detected USB drives' }}</p>
             </div>
             <div>
-              Pull imports logs on connection. Choose a USB root for this session to sync its logs and
-              GreybotsDiagnostics-logs folders. Push writes to GreybotsDiagnostics-logs.
+              Pull imports logs on connection. Choose a USB root to sync its logs and GreybotsDiagnostics-logs
+              folders. Push writes to GreybotsDiagnostics-logs. Both carry on when the same drive is plugged
+              back in.
             </div>
-            <button :disabled="busy" @click="act({ kind: 'usbFolder' })">Configure USB folder</button></template
+            <button :disabled="usbChanging" @click="changeUsb({ kind: 'usbFolder' })">Configure USB folder</button></template
           >
           <button data-close aria-label="Close settings" @click="active = undefined">×</button>
         </div>
@@ -435,9 +540,9 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           </button>
         </div>
       </div>
-      <div v-if="state.busy || state.transfers.length" class="gl-progress">
+      <div v-if="state.busy || state.transfers.length || robotPull || robotSync?.waiting" class="gl-progress">
         <div class="gl-progress-heading">
-          <strong role="status">{{ state.busy || 'Recent transfers' }}</strong>
+          <strong role="status">{{ state.busy || (robotSync?.running ? 'Fetching from the robot' : 'Recent transfers') }}</strong>
           <button @click="router.push('/debug?area=library')">View transfer log</button>
         </div>
         <div
@@ -446,6 +551,27 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           Stopping also turns off automatic {{ driveTransfer === 'push' ? 'Push' : 'Pull' }} until you turn it back
           on.
         </div>
+        <div v-if="robotSync?.waiting && enabled('robot')" id="gl-robot-waiting">
+          Finished logs are waiting on the robot: {{ robotSync.waiting }}. They're fetched once that changes.
+        </div>
+        <article v-if="robotPull" id="gl-robot-pull">
+          <strong>{{ robotPull.icon }} Robot pull · {{ robotPull.title }}</strong>
+          <span v-if="robotPull.detail"> · {{ robotPull.detail }}</span>
+          <div v-if="robotPull.job?.filesTotal" class="gl-current-file">
+            {{ robotPull.job.active.join(', ') }}
+            {{ formatBytes(robotPull.job.bytesDone) }} / {{ formatBytes(robotPull.job.bytesTotal) }}
+            <progress
+              :value="robotPull.job.bytesDone"
+              :max="robotPull.job.bytesTotal || 1"
+              aria-label="Fetching from the robot"
+            ></progress>
+          </div>
+          <div>{{ robotPull.counts }}</div>
+          <details v-if="robotPull.errors.length">
+            <summary>{{ robotPull.errors.length }} {{ robotPull.errors.length === 1 ? 'problem' : 'problems' }}</summary>
+            <div v-for="(message, index) in robotPull.errors" :key="index">{{ message }}</div>
+          </details>
+        </article>
         <article v-for="p in state.transfers" :key="p.store + p.direction">
           <strong
             >{{ transferIcons[batchIndicator(p)] }} {{ p.store === 'drive' ? 'Drive' : 'USB' }} {{ p.direction }} ·
@@ -464,7 +590,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
                       : p.status
             }}
           </strong>
-          <span v-if="p.status !== 'running'"> · {{ new Date(p.updated).toLocaleTimeString() }}</span>
+          <span v-if="p.status !== 'running'">{{ transferTimes(p) }}</span>
           <span v-if="transferRate(p)"> · {{ transferRate(p) }}</span>
           <div v-for="file in p.active" :key="file.index" class="gl-current-file">
             File {{ file.index }} of {{ p.total }} · {{ file.name }} · {{ file.stage }} ·
@@ -479,6 +605,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
           <div>
             {{ p.completed }} of {{ p.total }} transferred · {{ p.skipped }} already present ·
             {{ p.failed }} failed
+            <span v-if="p.held"> · {{ p.held }} still being written</span>
             <span v-if="p.unavailable"> · {{ p.unavailable }} unavailable at source</span>
             <span v-if="p.status === 'stopped' || p.status === 'cancelled'">
               · {{ p.total - p.completed - p.failed }} remaining</span
@@ -526,7 +653,7 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
         </select>
       </div>
       <div id="gl-legend">
-        <span>✓ Present</span><span>— Absent</span><span>≈ Robot listing by name and size</span
+        <span>✓ Present</span><span>— Absent</span><span>◐ Shorter version only</span><span>≈ Robot listing by name and size</span
         ><span>? Unavailable</span> <button @click="reset">Clear filters</button>
       </div>
       <div class="gl-foot" v-if="picked.length">
@@ -574,6 +701,9 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
                   <i class="gl-caret"></i>
                   <div>
                     {{ m.label }}<small>{{ m.date }} · {{ m.robot }} · {{ countFiles(m.files.length) }}</small>
+                    <small v-if="liveSince(m.files)" class="partial" :title="liveHelp"
+                      >Still being written · last fetched {{ formatWhen(liveSince(m.files)!) }}</small
+                    >
                   </div>
                 </button>
               </div>
@@ -606,6 +736,10 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
                     }"
                     >{{ f.name.split('.').pop()?.toUpperCase() }}</b
                   ><code>{{ f.name }}</code>
+                  <small v-if="f.live" class="partial gl-live" :title="liveHelp"
+                    >Still being written · last fetched {{ formatWhen(f.live) }}
+                    <button :disabled="busy || !state.robotHost" @click="fetchAgain">Fetch again</button></small
+                  >
                 </div>
                 <span class="gl-size">{{ formatBytes(f.bytes) }}</span>
                 <div class="gl-copies">
@@ -616,9 +750,8 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
                     }}</strong>
                   </div>
                 </div>
-                <button v-if="f.session" class="gl-open" @click="open([f])">Open in Signals</button>
                 <button
-                  v-else-if="f.copies.includes('drive') || f.copies.includes('usb')"
+                  v-if="downloadable(f)"
                   class="gl-open"
                   :disabled="busy"
                   @click="
@@ -630,8 +763,9 @@ function transfer(id: Destination, direction: 'pull' | 'push') {
                     })
                   "
                 >
-                  Download
+                  {{ f.older?.includes('local') ? 'Download longer version' : 'Download' }}
                 </button>
+                <button v-else-if="f.session" class="gl-open" @click="open([f])">Open in Signals</button>
               </div></template
             >
           </template>

@@ -27,6 +27,7 @@ import { copyLogsToDrive, exportFolderIn } from './usb/copy-to-drive';
 import { usbDrives } from './usb/drives';
 import { addSeen, loadSeen, seenKey, storedKey, storedLogs } from './usb/seen';
 import copyFilesPath from './workers/copy-files?modulePath';
+import { isMacCompanion } from '@shared/offload';
 
 const pollMs = 3000;
 const maxDepth = 8;
@@ -66,7 +67,7 @@ async function logFilesIn(folder: string, depth = 0, out: { path: string; size: 
   for (const entry of entries) {
     const path = join(folder, entry.name);
     if (entry.isDirectory() && depth < maxDepth) await logFilesIn(path, depth + 1, out);
-    else if (entry.isFile() && extensions.has(extensionOf(entry.name))) {
+    else if (entry.isFile() && !isMacCompanion(entry.name) && extensions.has(extensionOf(entry.name))) {
       const stat = await fs.stat(path).catch(() => null);
       if (stat) out.push({ path, size: stat.size });
     }
@@ -138,9 +139,17 @@ async function importFromDrive(drive: UsbDrive): Promise<boolean> {
   return true;
 }
 
+// Told when a drive has been plugged in or pulled out.
+let drivesChanged = () => {};
+export function onUsbDrives(listener: () => void) {
+  drivesChanged = listener;
+}
+
 async function poll() {
   try {
+    const before = drives.map((d) => d.root).join('\n');
     drives = await usbDrives();
+    if (drives.map((d) => d.root).join('\n') !== before) drivesChanged();
   } catch (error) {
     console.error('Looking for USB drives:', error);
     return;

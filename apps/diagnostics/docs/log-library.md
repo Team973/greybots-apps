@@ -8,10 +8,38 @@ The check mark means a copy was found. A dash means the last scan did not find a
 
 - **Local** is always on. Choosing another data directory leaves the old files in place.
 - **Robot** is pull only. Pull uses the same on-connect download and date window as Log Import. The library switch pauses automatic downloads. Manual imports remain available.
-- **USB** Pull controls automatic imports from detected drives. Choose a USB root or backup folder for manual exports and periodic sync. Diagnostics looks under `logs` and `GreybotsDiagnostics-logs` and writes under `GreybotsDiagnostics-logs`. Push requires a new selection each app session.
+- **USB** Pull controls automatic imports from detected drives. Choose a USB root or backup folder for manual exports and periodic sync. Diagnostics looks under `logs` and `GreybotsDiagnostics-logs` and writes under `GreybotsDiagnostics-logs`. Push asks for the folder when you turn it on. The choice is remembered: plug the same drive back in, or restart the app, and syncing carries on. Diagnostics knows the drive by a small hidden file it leaves in the chosen folder (`.greybots-diagnostics-usb.json`), so another drive with the same name isn't written to. The hidden `._` files macOS leaves on a stick are ignored.
 - **Google Drive** is optional. Sign-in and destination selection leave both automatic directions off. After choosing a folder, try a manual transfer with one selected file first.
 
 **Pull** copies missing logs to this computer. **Push** copies missing local logs to the chosen destination. The checkboxes control automatic transfers. Selected transfers work independently. Turning on a Drive direction starts syncing immediately. Opening the library reuses a recent inventory. **Refresh** forces a new scan and runs enabled Drive directions. The table keeps its previous rows until the replacement inventory is ready. Drive scans can be reused for 30 seconds within the same account and archive, and uploads invalidate that cache. Periodic checks start 30 seconds after launch and repeat every two minutes while the app is running. A log pulled from one store becomes eligible for push to other enabled destinations. Enable automatic directions only if you want the *whole* archive copied, including future logs. Deletions do not propagate. A deleted copy may return on the next pull.
+
+## Different lengths of the same log
+
+A log downloaded while the robot is still writing it is the start of the finished one. Two people can end up with different lengths of the same log, and so can one person who downloads twice. The library keeps the longest (`src/main/log-library/versions.ts`):
+
+- **Push** uploads a log if yours is longer than Drive's, and skips it if Drive already has a longer version. The longer one goes beside the shorter one. Nothing in Drive is replaced or deleted, so Drive's own folder view can show several files with the same name: the largest is the most complete.
+- **Pull** takes only the longest version. It replaces a shorter copy on this computer, and that log's reports run again.
+- **The table** shows the log once, at its longest. ◐ marks a store that only has a shorter version.
+
+Sharing a name isn't enough. A shorter file counts as an earlier version only if its bytes are the start of the longer one. When the longer copy is only on Drive, the library compares up to 64 KB at the start and end of the shorter one. Before replacing a file on this computer, it checks every byte. Logs that share a name but differ are both kept. They stay separate in the table, and pulling one onto the other reports an error.
+
+The same applies to copies to and from the USB folder chosen in the library. Automatic imports from a USB drive (Log Import) still leave an existing file alone, whichever is longer.
+
+Drive is only as complete as the longest copy anyone has downloaded.
+
+## A laptop connected to the robot and to Drive
+
+With Robot **Pull** and Drive **Push** on, a laptop with both connections (USB to the robot and Wi-Fi to the internet, for example) passes logs along by itself. Everything new is fetched when the robot connects. After that, each log is fetched within about a minute or two of finishing, then pushed. Fetching waits while the robot is enabled or on a field.
+
+**Recent transfers** shows each fetch from the robot beside the transfers to and from Drive and USB: the files coming in, how far along they are, and how the last one went. If finished logs are waiting because the robot is enabled or on a field, it says so.
+
+The log the robot is writing now is marked **Still being written**, with when it was last fetched. It isn't pushed automatically, so Drive doesn't fill with copies of it. It's pushed once:
+
+- the robot or its code restarts, which starts a new log,
+- it stops growing for 2 minutes, or
+- the robot has been disconnected for a minute.
+
+After a disconnect, what's pushed is the log as last fetched. Press **Fetch again** (or **Download now** on Log Import) before unplugging to include everything up to then. Otherwise the rest is fetched and pushed the next time the robot connects. You can also select the log and push it at any time.
 
 ## Set up a Google Desktop OAuth client
 

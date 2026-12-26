@@ -3,8 +3,9 @@ import { extname, join, posix } from 'node:path';
 import { Readable } from 'node:stream';
 import { Client, type FileEntryWithStats, type SFTPWrapper } from 'ssh2';
 
-import { robotSshUser } from '@shared/offload';
+import { controllerProfiles, type ControllerProfile, type RobotController } from '@shared/robot-controller';
 import type { RobotEntry, RobotFiles } from './clear';
+import { isMacCompanion } from '@shared/offload';
 
 export interface FoundFile {
   path: string;
@@ -86,6 +87,15 @@ function walkTree(root: string, depth: number, list: (folder: string) => Promise
 
 const sshTimeoutMs = 5000;
 
+// Why a login didn't work. `refused`: the robot was there and turned this
+// login down, so another might do; not when it couldn't be reached or didn't
+// answer in time.
+export class LoginError extends Error {
+  constructor(message: string, readonly refused: boolean) {
+    super(message);
+  }
+}
+
 // What ssh2's fastGet uses: 32 KB reads (fits one SFTP packet on any
 // server), many at a time.
 const sftpChunkBytes = 32 * 1024;
@@ -98,27 +108,48 @@ export class SftpReader implements FileReader, RobotFiles {
     client.on('close', () => { this.connected = false; });
   }
 
-  static connect(host: string, port = 22): Promise<SftpReader> {
+  // Logs in as `profile`'s user. Rejects with a LoginError.
+  static connect(host: string, { username, password }: Pick<ControllerProfile, 'username' | 'password'>, port = 22): Promise<SftpReader> {
     return new Promise((resolve, reject) => {
       const client = new Client();
-      client.once('error', reject);
+      let handshaken = false;
+      let loggedIn = false;
+      let settled = false;
+      const fail = (message: string, refused: boolean) => {
+        if (settled) return;
+        settled = true;
+        client.end();
+        reject(new LoginError(message, refused));
+      };
+      // Stays for the life of the connection: once logged in, errors show up
+      // as failed reads and `connected`.
+      client.on('error', (error) => fail(error.message, error.level === 'client-authentication'));
+      // A SystemCore asked for a user it doesn't have just hangs up, with no
+      // error. Before the handshake, or after the login, that isn't about
+      // the login.
+      const hungUp = () => fail('The robot closed the connection.', handshaken && !loggedIn);
+      client.on('end', hungUp);
+      client.on('close', hungUp);
+      client.once('handshake', () => { handshaken = true; });
       // The roboRIO has no password; depending on its image it asks for one
-      // either way, or by keyboard-interactive.
-      client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => finish(prompts.map(() => '')));
+      // either way, or by keyboard-interactive. A login with a password only
+      // tries that: each refusal can take seconds, and a roboRIO turning
+      // down the SystemCore's login must do it within the timeout.
+      const tryKeyboard = password === '';
+      client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => finish(prompts.map(() => password)));
       client.once('ready', () => {
+        loggedIn = true;
         client.sftp((error, sftp) => {
           if (error) {
-            client.end();
-            reject(error);
+            fail(error.message, false);
             return;
           }
-          client.removeListener('error', reject);
-          // Errors after this point show up as failed reads and `connected`.
-          client.on('error', () => { /* handled through close */ });
+          if (settled) return;
+          settled = true;
           resolve(new SftpReader(client, sftp));
         });
       });
-      client.connect({ host, port, username: robotSshUser, password: '', tryKeyboard: true, readyTimeout: sshTimeoutMs });
+      client.connect({ host, port, username, password, tryKeyboard, readyTimeout: sshTimeoutMs });
     });
   }
 
@@ -231,7 +262,7 @@ export class SftpReader implements FileReader, RobotFiles {
     return Readable.from(chunks(), { objectMode: false });
   }
 
-  // --- Turbo download (turbo.ts): a command on the robot, as lvuser ---
+  // --- Turbo download (turbo.ts): a command on the robot ---
 
   exec(command: string, timeoutMs = 10_000): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
@@ -259,6 +290,34 @@ export class SftpReader implements FileReader, RobotFiles {
   }
 }
 
+// Which controller last answered at each host, to try its login first.
+const lastController = new Map<string, RobotController>();
+
+// Logs in to the robot at `host`, which could be any of `controllers`: each
+// one's login in turn, the one that last worked there first. The login that
+// works says which controller it is. Only a refused login moves on to the
+// next: a robot that can't be reached can't be with another either.
+export async function connectToRobot(
+  host: string,
+  controllers: RobotController[],
+  connect: (host: string, profile: ControllerProfile) => Promise<SftpReader> = SftpReader.connect
+): Promise<{ reader: SftpReader; profile: ControllerProfile }> {
+  const last = lastController.get(host);
+  const order = last && controllers.includes(last) ? [last, ...controllers.filter((c) => c !== last)] : controllers;
+  const refused: string[] = [];
+  for (const profile of order.map((controller) => controllerProfiles[controller])) {
+    try {
+      const reader = await connect(host, profile);
+      lastController.set(host, profile.controller);
+      return { reader, profile };
+    } catch (error) {
+      if (!(error instanceof LoginError) || !error.refused) throw error;
+      refused.push(`${profile.username} (${profile.label})`);
+    }
+  }
+  throw new LoginError(`it refused ${refused.length === 1 ? 'the login' : 'each login'} tried: ${refused.join(', ')}.`, true);
+}
+
 export class LocalReader implements FileReader {
   readonly connected = true;
 
@@ -271,7 +330,7 @@ export class LocalReader implements FileReader {
         return { folders: [], files: [] };
       }
       const folders = entries.filter((entry) => entry.isDirectory()).map((entry) => join(folder, entry.name));
-      const wanted = entries.filter((entry) => entry.isFile() && matches(entry.name, extensions));
+      const wanted = entries.filter((entry) => entry.isFile() && !isMacCompanion(entry.name) && matches(entry.name, extensions));
       // Every file's size and time at once, not one after another.
       const files = (await Promise.all(wanted.map(async (entry) => {
         const path = join(folder, entry.name);

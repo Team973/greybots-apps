@@ -266,6 +266,10 @@
   color: inherit;
   padding: 0;
 }
+#grey-library .gl-live button {
+  text-decoration: underline;
+  margin-left: 4px;
+}
 #grey-library .gl-file span {
   text-align: right;
 }

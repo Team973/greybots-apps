@@ -36,20 +36,31 @@ export async function runBatch(
   log: (entry: IoLogInput) => void,
   copy: (file: RecordFile, update: Update) => Promise<void>,
   uploadWorkers = 1,
-  watchWorkers?: (resize: (count: number) => void) => () => void
+  watchWorkers?: (resize: (count: number) => void) => () => void,
+  // Whether a log's still being written, so not to be pushed by itself:
+  // it would be again, slightly longer, each time. One selected is.
+  writing?: (file: RecordFile) => boolean
 ) {
   const source = direction === 'pull' ? store : 'local';
   const target = direction === 'pull' ? 'local' : store;
   const batch: RecordFile[] = [];
+  const shorterIn = (key: string) => !!keys && [...records.values()].some((f) => f.longer === key && f[source]);
   let skipped = 0,
-    unavailable = 0;
+    unavailable = 0,
+    held = 0;
   for (const key of keys ? new Set(keys) : records.keys()) {
     const file = records.get(key);
     if (!file?.[source] || !file.bytes) {
-      if (keys) unavailable++;
+      // Selected as its longest version, which is already where it's going:
+      // the source only has a shorter one.
+      if (file?.[target] && shorterIn(file.key)) skipped++;
+      else if (keys) unavailable++;
       continue;
     }
-    if (file[target]) skipped++;
+    // The start of a longer version that's there already, or on its way.
+    const longer = file.longer ? records.get(file.longer) : undefined;
+    if (file[target] || longer?.[target] || longer?.[source]) skipped++;
+    else if (!keys && direction === 'push' && writing?.(file)) held++;
     else batch.push(file);
   }
   const p: TransferProgress = {
@@ -61,6 +72,7 @@ export async function runBatch(
     completed: 0,
     skipped,
     unavailable,
+    held,
     failed: 0,
     errors: [],
     active: [],
@@ -86,6 +98,7 @@ export async function runBatch(
       ' already present, ' +
       unavailable +
       ' unavailable, ' +
+      (held ? held + ' still being written, ' : '') +
       workers +
       ' worker(s)'
   });

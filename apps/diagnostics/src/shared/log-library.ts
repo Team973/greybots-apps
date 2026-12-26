@@ -26,6 +26,11 @@ export interface LogEntry {
   recorded: string;
   session?: string;
   copies: Source[];
+  // Stores that only have a shorter version of it: downloaded while the
+  // robot was still writing it.
+  older?: Source[];
+  // When it was last fetched, if the robot is still writing it.
+  live?: string;
   hash?: string;
 }
 export type TransferIndicator = 'idle' | 'running' | 'complete' | 'attention' | 'cancelled';
@@ -57,6 +62,8 @@ export interface TransferProgress {
   completed: number;
   skipped: number;
   unavailable: number;
+  // Left for now: the robot is still writing them.
+  held: number;
   failed: number;
   errors: string[];
   active: ActiveFile[];

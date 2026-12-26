@@ -34,6 +34,23 @@ export function controlWord(value: number): RobotControl {
   };
 }
 
+// A SystemCore's (WPILib 2027's ControlWord struct): 8 bytes, little-endian,
+// with the flags in the last after a 56-bit hash of the op mode.
+export const systemcoreControlWordTopic = '/DriverStation/ControlWord';
+
+export function systemcoreControlWord(value: Uint8Array): RobotControl | null {
+  if (value.length !== 8) return null;
+  const flags = value[7];
+  return {
+    enabled: (flags & 0x04) !== 0,
+    autonomous: (flags & 0x03) === 1,
+    test: (flags & 0x03) === 3,
+    eStop: (flags & 0x08) !== 0,
+    fmsAttached: (flags & 0x10) !== 0,
+    dsAttached: (flags & 0x20) !== 0
+  };
+}
+
 // Why it mustn't be paused now, or '' when it may.
 export function turboRefusal(control: RobotControl | null): string {
   if (!control) return "Couldn't read whether the robot is enabled (robot code isn't answering on NetworkTables), so it wasn't paused.";
