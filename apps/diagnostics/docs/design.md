@@ -4,6 +4,8 @@ The robot diagnostics app ([tracking issue #104](https://github.com/Team973/grey
 
 See [Log Library and Google Drive setup](log-library.md) for log locations, sync controls, and the desktop OAuth client.
 
+See the [Diagnostics instrumentation and optimization plan](performance-recording-plan.md#progress-and-next-session) for the current phase, performance evidence and next session handoff.
+
 ## Why it isn't part of Preflight
 
 Preflight is a web app, and a browser can't do what diagnostics needs: mDNS discovery, SFTP/FTP log offload from the robot controller and coprocessors, plain `ws://` NetworkTables connections, and running robot tests. A desktop app has none of those limits.
