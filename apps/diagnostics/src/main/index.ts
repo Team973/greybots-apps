@@ -2,9 +2,14 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, shell } 
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { batchIndicator, type TransferIndicator } from '@shared/log-library';
+import { libraryAction, libraryBusy, libraryFiles, libraryState, libraryTransfers, startLibrary } from './log-library/service';
+import { dispatch } from './sync/engine';
+import { Publisher, stateChanged, publishTo } from './sync/publisher';
 import { incomingShare } from '@shared/share';
 import { createShare, resolveShare } from './share-service';
 import type { DiagnosticsApi } from '@shared/ipc';
+import type { OpenRequest } from '@shared/mcp';
 import { libraryKinds, type LibraryKind } from '@shared/library';
 import { newStarters, outdatedStarter, starterLibrary } from '@shared/starters';
 import { normalizeSettings, settingsErrors, type Settings } from '@shared/settings';
@@ -14,11 +19,14 @@ import { chooseImport, importStatus, runImport } from './import-service';
 import { earlierRuns, liveStatus } from './live-service';
 import { getLibraryItem, listLibrary, saveLibraryItem, storeLibraryItem } from './library-store';
 import { clearRobotLogs, offloadedFiles, offloadStatus, resumeTurbo, resumeTurboOnQuit, runOffload, watchForRobot } from './offload-service';
-import { ioLogFile, ioLogSince } from './io-log';
+import { exportLogLine } from '@shared/io-log';
+import { libraryRequest, syncSettingsChanges } from './log-library/controls';
+import { ioLog, ioLogFile, ioLogSince } from './io-log';
 import { deleteNote, saveNote } from './notes-store';
 import { addModel, listModels, readModelFile, removeModel } from './robot-models';
 import { cancelReports, deleteReport, exportReports, generateReport, importReports, listReports, loadReport, pipelineStatus, runPipelines } from './reports';
-import { loadSettings, storeSettings } from './settings-store';
+import { followMcp, mcpStatus } from './mcp/server';
+import { loadSettings, onSettings, storeSettings } from './settings-store';
 import {
   acceptCtreLicense,
   deleteLog,
@@ -190,12 +198,75 @@ function receiveShare(args: string[]) {
   pendingShare = link;
   mainWindow?.webContents.send('share-request');
 }
+
+// What an assistant wants shown, until the window's taken it.
+let pendingOpen: OpenRequest | null = null;
+function showRequested(request: OpenRequest) {
+  pendingOpen = request;
+  // It asks once it's loaded, if it isn't open yet.
+  if (!mainWindow) createWindow();
+  else mainWindow.webContents.send('open-request');
+  if (mainWindow?.isMinimized()) mainWindow.restore();
+  mainWindow?.focus();
+  // Links open from a browser or terminal, which has the focus on macOS.
+  app.focus({ steal: true });
+}
+const mcpControls = { syncView: async () => (await publisher.snapshot()).view, show: showRequested };
+
+// How the transfers of every kind are going, in one icon for the nav bar.
+function transferIndicator(): TransferIndicator {
+  const library = libraryTransfers().map(batchIndicator);
+  const robot = offloadStatus();
+  const usb = usbStatus();
+  const imports = importStatus();
+  if (library.includes('running') || robot.running || usb.exporting || imports.running ||
+      usb.autoImport?.state === 'importing') return 'running';
+  if (library.includes('attention') || robot.lastRun?.errors.length || usb.lastExport?.failed.length ||
+      usb.lastExport?.problem || usb.autoImport?.state === 'error' || usb.autoImport?.counts?.failed ||
+      imports.last?.problems.length || imports.last?.files.some(f => f.outcome === 'error' || f.outcome === 'conflict'))
+    return 'attention';
+  if (library.includes('cancelled') || robot.lastRun?.interrupted || usb.lastExport?.cancelled ||
+      usb.autoImport?.state === 'interrupted') return 'cancelled';
+  return library.length || robot.lastRun || usb.lastExport || imports.last ? 'complete' : 'idle';
+}
+
+const publisher = new Publisher({
+  library: libraryState,
+  files: libraryFiles,
+  robot: offloadStatus,
+  usb: usbStatus,
+  imports: importStatus,
+  zip: eventZipStatus,
+  indicator: transferIndicator
+}, (change) => mainWindow?.webContents.send('sync-state', change));
+publishTo(publisher);
+
 const handlers: DiagnosticsApi = {
+  getSyncState: () => publisher.snapshot(),
+  async libraryAction(action) {
+    if (!action || typeof action !== 'object') throw Error('Invalid library action.');
+    const message = libraryRequest(action);
+    if (message) ioLog({ area: 'library', op: 'UI request', outcome: 'ok', message });
+    await libraryAction(action);
+  },
   createShare, resolveShare,
   async takeShare() {
     const link = pendingShare;
     pendingShare = null;
     return link;
+  },
+  async takeOpenRequest() {
+    const request = pendingOpen;
+    pendingOpen = null;
+    return request;
+  },
+  async getMcpStatus() {
+    return mcpStatus((await loadSettings()).mcpServer);
+  },
+  async setMcpServer(on) {
+    await storeSettings({ ...(await loadSettings()), mcpServer: on === true });
+    await followMcp(on === true, mcpControls);
+    return mcpStatus(on === true);
   },
   async getAppInfo() {
     return { version: app.getVersion(), platform: process.platform };
@@ -204,26 +275,29 @@ const handlers: DiagnosticsApi = {
     return loadSettings();
   },
   async saveSettings(settings) {
-    // Accepting CTRE's licence is its own step (acceptCtreLicense), not
-    // something a Save from an older copy of the settings can undo.
-    const next = { ...normalizeSettings(settings), ctreLicenseAccepted: (await loadSettings()).ctreLicenseAccepted };
+    // Accepting CTRE's licence is its own step (acceptCtreLicense), and so
+    // is the MCP server (setMcpServer): not something a Save from an older
+    // copy of the settings can change.
+    const previous = await loadSettings();
+    const next = { ...normalizeSettings(settings), ctreLicenseAccepted: previous.ctreLicenseAccepted, mcpServer: previous.mcpServer };
     const errors = settingsErrors(next);
+    if (libraryBusy() && dataDirectory(next) !== dataDirectory(await loadSettings())) {
+      errors.dataDirectory = 'Wait for the library operation to finish before changing directories.';
+    }
     if (Object.keys(errors).length > 0) return { settings: await loadSettings(), errors };
 
     await storeSettings(next);
+    stateChanged('library', true);
+    for (const message of syncSettingsChanges(previous, next)) {
+      ioLog({ area: 'library', op: 'UI setting saved', outcome: 'ok', message });
+    }
     return { settings: next, errors };
   },
   async importLogs(paths, fallbackTeam) {
     return runImport(paths, fallbackTeam);
   },
-  async getImportStatus() {
-    return importStatus();
-  },
   async chooseImport(folders) {
     return chooseImport(folders);
-  },
-  async getUsbStatus() {
-    return usbStatus();
   },
   async exportToUsb(logIds, destination) {
     return exportToUsb(Array.isArray(logIds) ? logIds.map(String) : [], String(destination ?? ''));
@@ -240,14 +314,23 @@ const handlers: DiagnosticsApi = {
   async saveEventZip(options) {
     return saveEventZip(options && typeof options === 'object' ? options : {});
   },
-  async getEventZipStatus() {
-    return eventZipStatus();
-  },
   async cancelEventZip() {
     cancelEventZip();
   },
   async getIoLog(after) {
     return ioLogSince(Number(after) || 0);
+  },
+  async exportTransferLog() {
+    const rows = ioLogSince(0).entries;
+    const result = await dialog.showSaveDialog({
+      title: 'Export redacted transfer log for this session',
+      defaultPath: 'diagnostics-transfers-' + new Date().toISOString().slice(0, 10) + '.log',
+      filters: [{ name: 'Log file', extensions: ['log'] }]
+    });
+    if (result.canceled || !result.filePath) return false;
+    const header = `Greybots Diagnostics ${app.getVersion()} · ${process.platform} ${process.arch} · Electron ${process.versions.electron}`;
+    await fs.writeFile(result.filePath, [header, ...rows.map(exportLogLine), ''].join('\n'), 'utf8');
+    return true;
   },
   async showIoLog() {
     // Its folder until there's a line in it.
@@ -277,9 +360,6 @@ const handlers: DiagnosticsApi = {
   async checkConnection() {
     return checkConnection(await loadSettings());
   },
-  async getOffloadStatus() {
-    return offloadStatus();
-  },
   async startOffload(turbo) {
     return runOffload(false, undefined, turbo === true);
   },
@@ -297,7 +377,7 @@ const handlers: DiagnosticsApi = {
     return signalLogs(await loadSettings());
   },
   async deleteLog(id) {
-    return deleteLog(await loadSettings(), String(id));
+    return deleteLog(await loadSettings(), String(id)).finally(() => dispatch({ type: 'changed', store: 'local' }));
   },
   async openSignalLog(id) {
     return openSignalLog(await loadSettings(), id);
@@ -495,6 +575,10 @@ if (!app.requestSingleInstanceLock()) {
     // macOS takes the dock's icon from the app, not the window.
     if (devIcon && process.platform === 'darwin') app.dock?.setIcon(devIcon);
     createWindow();
+    // Before anything's looked for: it hears what's found.
+    await startLibrary().catch((error) => console.error(error));
+    onSettings(() => mainWindow?.webContents.send('settings-changed'));
+    followMcp((await loadSettings()).mcpServer, mcpControls).catch((error) => console.error(error));
     watchForRobot();
     upgradeStarters().catch((error) => console.error(error));
     watchOwlet();

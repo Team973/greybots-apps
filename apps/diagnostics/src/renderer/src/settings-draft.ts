@@ -58,9 +58,23 @@ export function useSettingsDraft() {
     draft.value = JSON.parse(JSON.stringify(store.settings)) as Settings;
   }
 
-  onMounted(reload);
+  // Changed by something else (an assistant, the Log Library): the draft
+  // starts from that, or its next save would put it back. Not while there's
+  // a change of its own to save.
+  async function follow() {
+    const before = draft.value;
+    if (saveTimer || saveState.value === 'saving' || saveState.value === 'invalid') return;
+    await store.load();
+    if (draft.value === before && !saveTimer) draft.value = JSON.parse(JSON.stringify(store.settings)) as Settings;
+  }
+  let unfollow: (() => void) | undefined;
+  onMounted(() => {
+    unfollow = window.onSettingsChanged(follow);
+    return reload();
+  });
   // Leaving the page while typing: what was typed is saved.
   onBeforeUnmount(() => {
+    unfollow?.();
     if (saveTimer) save();
   });
 

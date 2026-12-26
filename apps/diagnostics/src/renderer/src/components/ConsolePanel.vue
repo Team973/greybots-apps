@@ -6,7 +6,7 @@ import type { SignalInfo } from '@shared/signals';
 import { useSeries } from '@/panel-data';
 
 // What the robot code printed (#144): a data log's `console` (WPILib's
-// DataLogManager logs it), or live, the roboRIO's console. Over the span
+// DataLogManager logs it), or live, the robot controller's console. Over the span
 // shown, with the line at the moment shown marked, and kept in sight.
 
 const props = defineProps<{
@@ -123,7 +123,7 @@ async function copyLines() {
     <div ref="list" class="console-lines" role="log" :style="{ height: `${Math.max(200, height ?? 300)}px` }">
       <p v-if="!found" class="hint small">
         This log has no <span class="path">{{ panel.key || 'console' }}</span>.
-        WPILib's DataLogManager logs what the robot code prints as <span class="path">console</span>; live, it comes from the roboRIO.
+        WPILib's DataLogManager logs what the robot code prints as <span class="path">console</span>; live, it comes from the robot controller.
       </p>
       <p v-else-if="!lines.length" class="hint small">Nothing printed in the span shown.</p>
       <div v-for="line in filtered" :key="line.id" class="line" :class="[line.tone, { current: line.id === current?.id, later: line.time > time + 1e-6 }]"

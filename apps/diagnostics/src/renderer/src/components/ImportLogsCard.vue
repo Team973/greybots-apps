@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import '@material/web/button/outlined-button';
 import NumberInput from '@greybots/common/components/Number.vue';
 
-import type { ImportedFile, ImportStatus, ImportSummary, TeamSource } from '@shared/import';
+import type { ImportedFile, ImportSummary, TeamSource } from '@shared/import';
 import { formatBytes, formatTime } from '@/format';
 import { useSettingsStore } from '@/stores/settings-store';
+import { useSyncStore } from '@/stores/sync-store';
 
 // Logs brought in by hand: dropped on the page, or picked. Each is filed by
 // team, day and kind, like a download. On the Log Import page.
@@ -17,27 +18,23 @@ const emit = defineEmits<{
 
 const store = useSettingsStore();
 const importTeam = ref(973);
-const importStatus = ref<ImportStatus | null>(null);
+const sync = useSyncStore();
+const importStatus = computed(() => sync.view?.imports);
 const importResult = ref<ImportSummary | null>(null);
 const importMessage = ref('');
 const dropping = ref(false);
-let importTimer: ReturnType<typeof setInterval> | undefined;
+let importing = false;
 
 async function importPaths(paths: string[]) {
   if (paths.length === 0) return;
   importMessage.value = '';
-  clearInterval(importTimer);
-  importTimer = setInterval(async () => {
-    importStatus.value = await window.diagnostics.getImportStatus();
-  }, 300);
+  importing = true;
   try {
     const result = await window.diagnostics.importLogs(paths, importTeam.value);
     if (typeof result === 'string') importMessage.value = result;
     else importResult.value = result;
   } finally {
-    clearInterval(importTimer);
-    importTimer = undefined;
-    importStatus.value = await window.diagnostics.getImportStatus();
+    importing = false;
     emit('imported');
   }
 }
@@ -79,31 +76,19 @@ const importCounts = computed(() => {
 
 // An import from a USB drive, while the page is open, finishes here too:
 // its list shows (the USB card says how it went).
-let statusTimer: ReturnType<typeof setTimeout> | undefined;
-let unmounted = false;
-async function watchImports() {
-  const was = importStatus.value?.running ?? false;
-  importStatus.value = await window.diagnostics.getImportStatus().catch(() => importStatus.value);
-  if (was && importStatus.value && !importStatus.value.running && !importTimer) {
-    importResult.value = importStatus.value.last;
-    emit('imported');
-  }
-  if (!unmounted) statusTimer = setTimeout(watchImports, 1500);
-}
+watch(() => importStatus.value?.running, (running, was) => {
+  if (!was || running || importing) return;
+  importResult.value = importStatus.value?.last ?? null;
+  emit('imported');
+});
 
 onMounted(async () => {
   await store.load();
   importTeam.value = store.settings.teamNumber;
-  importStatus.value = await window.diagnostics.getImportStatus();
-  importResult.value = importStatus.value.last;
-  statusTimer = setTimeout(watchImports, 1500);
+  await sync.load();
+  importResult.value = importStatus.value?.last ?? null;
 });
 
-onUnmounted(() => {
-  unmounted = true;
-  clearInterval(importTimer);
-  clearTimeout(statusTimer);
-});
 </script>
 
 <template>

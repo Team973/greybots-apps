@@ -11,7 +11,8 @@ import { clearLogs, recentMs, type ClearCandidate, type RobotEntry, type RobotFi
 import { findRobot } from '@main/offload/find-robot';
 import { offloadLogs, type OffloadJob } from '@main/offload/offload';
 import type { FileReader, FoundFile, OnFiles } from '@main/offload/readers';
-import { robotLogLocations, type OffloadProgress } from '@shared/offload';
+import type { OffloadProgress } from '@shared/offload';
+import { controllerProfiles } from '@shared/robot-controller';
 import { defaultSettings } from '@shared/settings';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -82,7 +83,7 @@ async function main() {
   const directory = await fs.mkdtemp(join(tmpdir(), 'diagnostics-offload-'));
   try {
     const job = (reader: FileReader, since: Date | null = null): OffloadJob =>
-      ({ label: 'From the robot', reader, origin: 'robot', robot: 'frc973', locations: robotLogLocations, since });
+      ({ label: 'From the robot', reader, origin: 'robot', robot: 'frc973', locations: controllerProfiles.roborio.locations, since });
     const now = new Date('2026-11-07T04:00:00Z');
 
     // --- Pulled as found ---
@@ -229,6 +230,18 @@ async function main() {
     return open;
   };
   const team = { ...defaultSettings, teamNumber: 973, addressMode: 'team' as const, mdnsEnabled: true };
+  // Every SystemCore address is tried.
+  for (const host of ['10.9.73.2', 'robot.local', '172.27.0.1', '172.26.0.1', '172.30.0.1']) {
+    assert.equal(await findRobot(team, answers({ [host]: [1, true] })), host);
+  }
+  // Its USB addresses are preferred too, and don't wait for the roboRIO's.
+  for (const host of ['172.27.0.1', '172.26.0.1']) {
+    const began = performance.now();
+    assert.equal(await findRobot(team, answers({ '10.9.73.2': [1, true], '172.22.11.2': [1500, false], [host]: [20, true] })), host);
+    assert.ok(performance.now() - began < 500, 'one USB address does not wait for another');
+  }
+  // robot.local is an mDNS name.
+  assert.equal(await findRobot({ ...team, mdnsEnabled: false }, answers({ 'robot.local': [1, true] })), null);
   // On USB: no waiting for the radio's address to time out.
   let started = performance.now();
   assert.equal(await findRobot(team, answers({ '10.9.73.2': [1500, false], 'roboRIO-973-FRC.local': [1500, false], '172.22.11.2': [5, true] })), '172.22.11.2');
@@ -240,6 +253,9 @@ async function main() {
   started = performance.now();
   assert.equal(await findRobot(team, answers({})), null);
   // A manual address is the only one tried.
+  const tried: string[] = [];
+  await findRobot({ ...team, addressMode: 'manual', manualAddress: '10.0.0.5' }, async (host) => { tried.push(host); return false; });
+  assert.deepEqual(tried, ['10.0.0.5']);
   assert.equal(await findRobot({ ...team, addressMode: 'manual', manualAddress: '10.0.0.5' }, answers({ '10.0.0.5': [1, true], '172.22.11.2': [1, true] })), '10.0.0.5');
 }
 

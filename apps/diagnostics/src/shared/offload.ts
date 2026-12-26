@@ -2,11 +2,13 @@
 // index of offloaded files looks like, and the status the window shows.
 // Used by both sides, so nothing here may touch Node or the DOM.
 
+import type { RobotController } from './robot-controller';
 import type { LogSource } from './storage-layout';
 import type { Settings } from './settings';
 import type { TurboState } from './turbo';
 
-// A place on the roboRIO that logs are pulled from.
+// A place on the robot that logs are pulled from (robot-controller.ts lists
+// each controller's).
 export interface RobotLogLocation {
   source: LogSource;
   label: string;
@@ -16,28 +18,10 @@ export interface RobotLogLocation {
   depth: number;
 }
 
-// WPILib's DataLogManager and CTRE's SignalLogger both write to a USB drive
-// when one is plugged in (/u, a link to /media/sda1) and to /home/lvuser/logs
-// otherwise. Hoot files go in a folder per session, hence the depth.
-export const robotLogDirectories = ['/home/lvuser/logs', '/u/logs'];
-
-// Pulled in this order (newest first within each): the small files with
-// the most in them first, so they aren't stuck behind Hoot logs, which can
-// be hundreds of MB each.
-export const robotLogLocations: RobotLogLocation[] = [
-  { source: 'roborio', label: 'WPILib data logs', directories: robotLogDirectories, extensions: ['.wpilog'], depth: 2 },
-  // stdout and stderr of the robot program.
-  { source: 'roborio', label: 'Robot program log', directories: ['/home/lvuser'], extensions: ['.log'], depth: 0 },
-  { source: 'ctre-hoot', label: 'CTRE Hoot logs', directories: robotLogDirectories, extensions: ['.hoot'], depth: 2 }
-];
-
 // The Driver Station writes its logs here when this computer is the driver
 // station. Only on Windows, the only system the Driver Station runs on.
 export const driverStationLogDirectory = 'C:\\Users\\Public\\Documents\\FRC\\Log Files';
 export const driverStationExtensions = ['.dslog', '.dsevents'];
-
-// The roboRIO's SSH login. Every roboRIO has this user, with no password.
-export const robotSshUser = 'lvuser';
 
 // The folder under logs/ that a robot's files go in.
 export function robotFolderName(settings: Settings): string {
@@ -74,17 +58,19 @@ function matchFrom(event: string, type: string, number: string, suffix: string |
 // DataLogManager names its files FRC_<yyyyMMdd>_<HHmmss>.wpilog, in UTC, once
 // the Driver Station has set the robot's clock, and adds _<event>_<Q42> once
 // FMS has said which match it is (and .N if that name is taken). Before the clock is
-// set it's FRC_TBD_<id>.
+// set it's FRC_TBD_<id>. From 2027 (SystemCore) they start WPILIB_ instead,
+// and a match of a type WPILib doesn't know is T<number>: no match to file
+// it with.
 //
 // CTRE's SignalLogger names Hoot logs <event>_<Q42>_<CAN bus>_<date>_<time>.hoot
 // (the bus: rio, or a CANivore's name or id)
 // in a match, which gives the match but not a time zone, so not the time.
 export function parseLogName(fileName: string): LogNameInfo {
-  const data = /^FRC_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_(.+)_([PQE])(\d+)(?:\.(\d+))?)?\.wpilog$/i.exec(fileName);
+  const data = /^(?:FRC|WPILIB)_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_(.+)_([PQET])(\d+)(?:\.(\d+))?)?\.wpilog$/i.exec(fileName);
   if (data) {
     const [year, month, day, hour, minute, second] = data.slice(1, 7).map(Number);
     const recorded = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-    const match = data[7] ? matchFrom(data[7], data[8], data[9], data[10]) : null;
+    const match = data[7] && data[8].toUpperCase() !== 'T' ? matchFrom(data[7], data[8], data[9], data[10]) : null;
     return { recorded, match };
   }
 
@@ -108,12 +94,12 @@ export function trustedTime(nameTime: Date | null, robotModified: Date | null, f
   return robotModified ?? fileModified;
 }
 
-// A data log still named FRC_TBD_ is either still being written (it's
+// A data log still named FRC_TBD_ (WPILIB_TBD_ from 2027) is either still being written (it's
 // renamed once the Driver Station sets the clock) or from a boot that never
 // saw a Driver Station, with no times and no match in it. Not worth pulling:
 // the first would be pulled again under its new name.
 export function isUnnamedLog(fileName: string): boolean {
-  return /^FRC_TBD_.*\.wpilog$/i.test(fileName);
+  return /^(?:FRC|WPILIB)_TBD_.*\.wpilog$/i.test(fileName);
 }
 
 export function describeMatch(match: MatchInfo): string {
@@ -136,6 +122,9 @@ export interface OffloadedFile {
   localPath: string;
   offloadedAt: string;
   match: MatchInfo | null;
+  // The robot was still writing it when last looked at (live-logs.ts):
+  // there's more of it to come, so it isn't pushed by itself yet.
+  live?: boolean;
 }
 
 export interface OffloadRunSummary {
@@ -183,9 +172,18 @@ export interface OffloadStatus {
   running: boolean;
   // When the download running now started.
   runStartedAt: string | null;
+  // Whether it started by itself.
+  runAutomatic: boolean;
+  // Why logs that have finished since the robot connected aren't being
+  // fetched yet (it's enabled, say), or ''.
+  waiting: string;
+  // When the robot's logs were last listed, or null if they haven't been.
+  scannedAt: string | null;
   autoOffload: boolean;
   // Where the robot answered on its last check, or null if it didn't.
   robotHost: string | null;
+  // Which controller that is; null until a login has said.
+  controller: RobotController | null;
   stage: OffloadStage;
   // While connecting: the addresses being tried.
   looking: string[];
@@ -218,3 +216,7 @@ export interface ClearSummary {
   kept: { name: string; reason: string }[];
   errors: string[];
 }
+
+// macOS keeps a file's attributes beside it on a USB stick or in a zip, as
+// `._` and its name: not a log, though it ends like one.
+export const isMacCompanion = (path: string) => /(^|[\\/])\._[^\\/]*$/.test(path);

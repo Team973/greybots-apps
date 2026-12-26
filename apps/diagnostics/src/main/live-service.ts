@@ -45,7 +45,7 @@ interface Live {
   host: string;
   message: string;
   client: Nt4Client | null;
-  // The roboRIO's console, beside NetworkTables (a simulator has none).
+  // The robot controller's console, beside NetworkTables (a simulator has none).
   console: NetConsole | null;
   run: Run | null;
   // The run before this one (or an earlier run of the same robot), whose
@@ -61,7 +61,7 @@ let live: Live | null = null;
 const earlier: (Run & { id: string; target: string })[] = [];
 let runCount = 0;
 
-function addressesFor(id: string, settings: Settings): RobotAddress[] {
+function addressesFor(id: string, settings: Settings): Pick<RobotAddress, 'label' | 'host'>[] {
   if (id === 'live:sim') return [{ label: 'This computer', host: '127.0.0.1' }];
   return robotAddresses(settings);
 }

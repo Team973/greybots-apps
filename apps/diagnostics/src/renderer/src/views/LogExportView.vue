@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import '@material/web/button/filled-button';
 import '@material/web/button/outlined-button';
 import NumberInput from '@greybots/common/components/Number.vue';
@@ -10,7 +10,6 @@ import {
   eventZipName,
   logsForEventZip,
   type EventZipOptions,
-  type EventZipStatus,
   type EventZipSummary
 } from '@shared/event-zip';
 import type { SignalLogFile } from '@shared/ipc';
@@ -24,11 +23,11 @@ import {
   type ExportedLog,
   type RunKind,
   type UsbExportFilter,
-  type UsbExportSummary,
-  type UsbStatus
+  type UsbExportSummary
 } from '@shared/usb';
 import { formatBytes, formatTime, formatWhen } from '@/format';
 import { useSettingsStore } from '@/stores/settings-store';
+import { useSyncStore } from '@/stores/sync-store';
 
 // Logs going out: copying them to a USB drive (or a folder), and what's
 // been copied since the app opened. The data folder is in Settings.
@@ -45,15 +44,9 @@ function placeName(destination: string): string {
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 // --- USB drives ---
-// What's plugged in, asked for this often, and more often while logs are
-// being copied, so the progress moves smoothly.
-
-const usbRefreshMs = 1500;
-const copyingRefreshMs = 300;
-const usb = ref<UsbStatus | null>(null);
+const sync = useSyncStore();
+const usb = computed(() => sync.view?.usb);
 const logs = ref<SignalLogFile[]>([]);
-let usbTimer: ReturnType<typeof setTimeout> | undefined;
-let unmounted = false;
 
 // How fast the copy is going, in bytes a second: files done over the time
 // since copying started. Only ever measured, not estimated, so it doesn't
@@ -77,18 +70,7 @@ const copyTimeLeft = computed(() => {
   return minutes < 90 ? `about ${minutes} min left` : `about ${(minutes / 60).toFixed(1)} hours left`;
 });
 
-function scheduleUsb() {
-  if (unmounted) return;
-  usbTimer = setTimeout(async () => {
-    await refreshUsb().catch(() => {});
-    scheduleUsb();
-  }, usb.value?.exporting ? copyingRefreshMs : usbRefreshMs);
-}
-
-async function refreshUsb() {
-  usb.value = await window.diagnostics.getUsbStatus();
-  measureCopySpeed();
-}
+watch(usb, measureCopySpeed);
 
 // Which logs to copy.
 const exportFilter = ref<UsbExportFilter>({ ...defaultUsbExportFilter, kinds: [...defaultUsbExportFilter.kinds] });
@@ -112,7 +94,7 @@ const destinations = computed(() => [
 // The first drive, until one's picked; a drive taken out isn't kept.
 watch(destinations, (list) => {
   if (!list.some((d) => d.value === destination.value)) destination.value = list[0]?.value ?? '';
-});
+}, { immediate: true });
 
 async function pickFolder() {
   const folder = await window.diagnostics.chooseUsbFolder();
@@ -133,12 +115,10 @@ async function cancelCopy() {
 async function copyToUsb() {
   exportMessage.value = '';
   cancelling.value = false;
-  const copying = window.diagnostics.exportToUsb(chosen.value.map((log) => log.id), destination.value);
-  await refreshUsb();
-  const result = await copying;
+  const result = await window.diagnostics.exportToUsb(chosen.value.map((log) => log.id), destination.value);
   if (typeof result === 'string') exportMessage.value = result;
   else exportResult.value = result;
-  await Promise.all([refreshUsb(), loadExports()]);
+  await loadExports();
 }
 
 // The explanations, on hover, so the card is mostly its status badges.
@@ -196,31 +176,20 @@ function setZipKind(kind: RunKind, on: boolean) {
   zipOptions.value = { ...zipOptions.value, kinds: on ? [...kinds, kind] : kinds };
 }
 
-const zip = ref<EventZipStatus | null>(null);
+const zip = computed(() => sync.view?.zip);
 const zipMessage = ref('');
 const zipResult = ref<EventZipSummary | null>(null);
 const zipCancelling = ref(false);
-let zipTimer: ReturnType<typeof setInterval> | undefined;
-
-async function refreshZip() {
-  zip.value = await window.diagnostics.getEventZipStatus();
-}
 
 async function saveZip() {
   zipMessage.value = '';
   zipCancelling.value = false;
-  const saving = window.diagnostics.saveEventZip({ ...zipOptions.value, kinds: [...zipOptions.value.kinds] });
-  // Progress while it's written; the save dialog comes first.
-  zipTimer = setInterval(() => void refreshZip().catch(() => {}), copyingRefreshMs);
   try {
-    const result = await saving;
+    const result = await window.diagnostics.saveEventZip({ ...zipOptions.value, kinds: [...zipOptions.value.kinds] });
     if (typeof result === 'string') zipMessage.value = result;
     else if (result) zipResult.value = result;
   } catch (error) {
     zipMessage.value = (error as Error).message;
-  } finally {
-    clearInterval(zipTimer);
-    await refreshZip();
   }
 }
 
@@ -249,16 +218,9 @@ async function loadExports() {
 onMounted(async () => {
   if (!settingsStore.loaded) await settingsStore.load();
   logs.value = await window.diagnostics.getSignalLogs();
-  await Promise.all([refreshUsb(), loadExports(), refreshZip()]);
+  await Promise.all([sync.load(), loadExports()]);
   exportResult.value = usb.value?.lastExport ?? null;
   zipResult.value = zip.value?.last ?? null;
-  scheduleUsb();
-});
-
-onUnmounted(() => {
-  unmounted = true;
-  clearTimeout(usbTimer);
-  clearInterval(zipTimer);
 });
 </script>
 

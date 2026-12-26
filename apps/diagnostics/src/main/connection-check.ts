@@ -5,8 +5,8 @@ import { robotAddresses } from '@shared/robot-address';
 import type { Settings } from '@shared/settings';
 
 // What to knock on to tell whether a robot is there. NetworkTables is up
-// whenever robot code is running; SSH is up whenever the roboRIO is, and is
-// what log offload will use.
+// whenever robot code is running; SSH is up whenever the roboRIO or
+// SystemCore is, and is what log offload uses.
 const robotPorts = [
   { port: 5810, service: 'NetworkTables (NT4)' },
   { port: 22, service: 'SSH / SFTP' }
@@ -34,10 +34,13 @@ export function checkPort(host: string, port: number, service: string): Promise<
   });
 }
 
+// Something's there, with nothing on that port.
+export const nothingListening = 'Reached, but nothing is listening';
+
 function describeError(error: NodeJS.ErrnoException): string {
   switch (error.code) {
     case 'ECONNREFUSED':
-      return 'Reached, but nothing is listening';
+      return nothingListening;
     case 'ENOTFOUND':
     case 'EAI_AGAIN':
       return 'Name not found';
@@ -53,9 +56,10 @@ function describeError(error: NodeJS.ErrnoException): string {
 // at once, so a robot that isn't there costs one timeout, not one per port.
 export async function checkConnection(settings: Settings): Promise<ConnectionReport> {
   const addresses: AddressCheck[] = await Promise.all(
-    robotAddresses(settings).map(async (address) => ({
-      ...address,
-      ports: await Promise.all(robotPorts.map(({ port, service }) => checkPort(address.host, port, service)))
+    robotAddresses(settings).map(async ({ label, host }) => ({
+      label,
+      host,
+      ports: await Promise.all(robotPorts.map(({ port, service }) => checkPort(host, port, service)))
     }))
   );
 

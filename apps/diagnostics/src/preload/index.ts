@@ -17,8 +17,26 @@ contextBridge.exposeInMainWorld('droppedFiles', {
   pathFor: (file: File) => webUtils.getPathForFile(file)
 });
 
+contextBridge.exposeInMainWorld('onSyncState', (receive: (change: unknown) => void) => {
+  const handler = (_event: unknown, change: unknown) => receive(change);
+  ipcRenderer.on('sync-state', handler);
+  return () => { ipcRenderer.removeListener('sync-state', handler); };
+});
+
 contextBridge.exposeInMainWorld('onShareRequest', (receive: () => void) => {
   const handler = () => receive();
   ipcRenderer.on('share-request', handler);
   return () => { ipcRenderer.removeListener('share-request', handler); };
+});
+
+contextBridge.exposeInMainWorld('onOpenRequest', (receive: () => void) => {
+  const handler = () => receive();
+  ipcRenderer.on('open-request', handler);
+  return () => { ipcRenderer.removeListener('open-request', handler); };
+});
+
+contextBridge.exposeInMainWorld('onSettingsChanged', (receive: () => void) => {
+  const handler = () => receive();
+  ipcRenderer.on('settings-changed', handler);
+  return () => { ipcRenderer.removeListener('settings-changed', handler); };
 });

@@ -6,12 +6,25 @@
 
 import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const here = import.meta.dirname;
 const src = resolve(here, '../src');
+// Vite's `?raw` imports, and its `?nodeWorker` and `?modulePath` ones: no
+// test starts a worker.
+const workers = {
+  name: 'workers',
+  setup({ onResolve, onLoad }) {
+    onResolve({ filter: /\?raw$/ }, ({ path, resolveDir }) => ({ path: join(resolveDir, path.slice(0, -'?raw'.length)), namespace: 'raw' }));
+    onLoad({ filter: /.*/, namespace: 'raw' }, ({ path }) => ({ contents: readFileSync(path, 'utf-8'), loader: 'text' }));
+    onResolve({ filter: /\?nodeWorker$/ }, ({ path }) => ({ path, namespace: 'worker' }));
+    onResolve({ filter: /\?modulePath$/ }, ({ path }) => ({ path, namespace: 'module-path' }));
+    onLoad({ filter: /.*/, namespace: 'module-path' }, () => ({ contents: "export default '';" }));
+    onLoad({ filter: /.*/, namespace: 'worker' }, () => ({ contents: "export default () => { throw new Error('No workers in tests.'); };" }));
+  }
+};
 const only = process.argv[2];
 const tests = readdirSync(here).filter((name) => name.endsWith('.test.ts') && (!only || name.includes(only))).sort();
 const out = mkdtempSync(join(tmpdir(), 'diagnostics-tests-'));
@@ -27,7 +40,10 @@ try {
       format: 'cjs',
       outfile,
       logLevel: 'warning',
-      alias: { '@shared': join(src, 'shared'), '@main': join(src, 'main') }
+      plugins: [workers],
+      // ssh2's native parts are optional: without them it uses Node's own.
+      external: ['*.node'],
+      alias: { '@shared': join(src, 'shared'), '@main': join(src, 'main'), electron: join(here, 'electron-stub.ts') }
     });
     const run = spawnSync(process.execPath, [outfile], { stdio: 'inherit' });
     if (run.status === 0) {

@@ -1,4 +1,5 @@
-// The roboRIO's console: what the robot code prints, and the errors and
+// The robot controller's console (a roboRIO's or a SystemCore's, the same
+// on both): what the robot code prints, and the errors and
 // warnings it reports, as the Driver Station and WPILib's RioLog get them
 // (TCP port 1741). A data log has the same text as its `console` entry;
 // live, it's added to the session under that name (live-service.ts).
@@ -71,7 +72,7 @@ export function parseFrame(frame: Buffer): ConsoleLine | null {
   return null;
 }
 
-// Stays connected to one roboRIO until closed, trying again when it can't.
+// Stays connected to one robot until closed, trying again when it can't.
 export class NetConsole {
   private socket: Socket | null = null;
   private retry: ReturnType<typeof setTimeout> | undefined;
