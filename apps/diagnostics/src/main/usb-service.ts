@@ -1,6 +1,7 @@
 // USB drives: looking for them every few seconds, and copying chosen logs onto
 // one. What's on them, and importing it, is log-library/usb-store.ts's.
 
+import { recording } from './performance/recorder';
 import { BrowserWindow, dialog, utilityProcess, type UtilityProcess } from 'electron';
 import { promises as fs } from 'node:fs';
 import { filesOfLogs, type UsbDrive, type UsbStatus } from '@shared/usb';
@@ -49,12 +50,15 @@ export function onUsbLook(listener: typeof looked) {
 let lastSeen = new Map<string, { drive: UsbDrive; stamp: string }>();
 
 async function poll() {
+  let discovered = recording?.usb('usbDiscovery');
   try {
     const now = new Map<string, { drive: UsbDrive; stamp: string }>();
     for (const drive of await usbDrives()) {
       const stat = await fs.stat(drive.root).catch(() => null);
       if (stat) now.set(drive.root, { drive, stamp: `${stat.dev}/${stat.ino}` });
     }
+    discovered?.(now.size);
+    discovered = undefined;
     const missingFrom = (from: typeof now, of: typeof now) => [...of].filter(([root, { stamp }]) => from.get(root)?.stamp !== stamp).map(([, { drive }]) => drive);
     const [appeared, gone] = [missingFrom(lastSeen, now), missingFrom(now, lastSeen)];
     lastSeen = now;
@@ -64,6 +68,7 @@ async function poll() {
     }
     looked(appeared, gone);
   } catch (error) {
+    discovered?.(0, true);
     console.error('Looking for USB drives:', error);
   }
 }

@@ -42,3 +42,13 @@ The skill, `skills/using-diagnostics/SKILL.md`, tells the assistant how to use t
 There's no `.mcpb` bundle for Claude Desktop's chat. Bundles run a program that talks over stdio, so it would need a second program to pass messages to the app, and Claude Desktop doesn't load skills from bundles.
 
 The port, 9730, is fixed so an assistant stays connected after a restart. 973 isn't possible: macOS and Linux keep ports below 1024 for the system. If something else has the port, the gear's dialog says so.
+
+## Debugging the Diagnostics app itself
+
+**For robot performance**, start with `list_logs`, `get_report`, `get_log_events` and `read_signals`. A slow robot, a missed shot or a brownout belongs in that workflow.
+
+**For app developers**, `get_performance_report` and `get_performance_events` measure only the desktop app. They are mainly useful with a local clone of the [greybots-apps Git repository](https://github.com/Team973/greybots-apps). Use them only when investigating the app itself freezing or responding slowly. They cannot tell you how the robot performed.
+
+In the gear, expand **Performance** and start recording. Reproduce the app slowdown, press **Mark problem** or F8, then **Stop and review**. The operator can choose **Share this recording with MCP** with the server running. Assistants may send results to their providers. Unsharing, replacing, discarding, disabling MCP or quitting ends access. Previously returned data cannot be recalled.
+
+Read the report first. Use its recordingId and markId (the mark's id), or start and end in milliseconds from recording start, to inspect events. Each page covers up to 30 seconds and 200 events. Pass nextOffset as offset for more. Check coverage and clock uncertainty before comparing processes. A slow scan alone does not prove that the app froze.

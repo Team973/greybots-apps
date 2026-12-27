@@ -13,6 +13,9 @@ import { test } from 'node:test';
 import { importStatus } from '@main/import-service';
 import { libraryFiles, libraryState, startLibrary } from '@main/log-library/service';
 import { followMcp, listen, mcpStatus } from '@main/mcp/server';
+import { Session } from '@main/performance/session';
+import { analyze } from '@main/performance/analyze';
+import { recording } from '@main/performance/recorder';
 import { offloadStatus } from '@main/offload-service';
 import { saveReport } from '@main/reports';
 import { loadSettings } from '@main/settings-store';
@@ -89,14 +92,62 @@ test('an assistant can read logs and reports, link to them and switch sync', asy
   for (const [, name] of body.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)) assert.ok(tools.includes(name) || name === 'for_teammate', name);
   assert.ok(!tools.some((name) => /delete|clear|turbo|sign_(in|out)/.test(name)));
 
+  // Performance data is per-recording and only for desktop app developers.
+  const session = new Session({ build: 'test', platform: 'test', electron: 'test' }, async input => analyze(input));
+  t.after(() => session.quit());
+  const unavailable = () => assert.rejects(call('get_performance_report'), /unavailable/);
+  await unavailable();
+  const clock = { offset: performance.now(), uncertainty: .1 };
+  const id = session.begin('');
+  session.ready(id, clock);
+  await unavailable();
+  const batch = recording!.batch(10);
+  batch(10);
+  const mark = { id: 1, at: 10 };
+  session.freeze(id, { duration: 100, count: 301, evicted: 0, rejected: 0, marks: [mark], longTasks: true });
+  const event = { source: 'renderer', kind: 'mark', seq: 1, ...mark };
+  assert.throws(() => session.chunk(id, 0, JSON.stringify([{ ...event, path: 'PRIVATE' }])));
+  session.chunk(id, 0, JSON.stringify([event, ...Array.from({ length: 300 }, (_,i) => ({
+    source: 'renderer', kind: 'longTask', seq: 2 + i, at: 80, duration: 50
+  }))]));
+  const gear = await session.finish(id, clock);
+  await unavailable();
+  session.share(id, true);
+  const report = await call('get_performance_report');
+  assert.deepEqual(report, JSON.parse(JSON.stringify(gear.report)));
+  assert.equal(report.main.batches, 1);
+  assert.equal(report.timings.longTask.p95, 50);
+  const around = { recordingId: id, markId: 1, limit: 200 };
+  const first = await call('get_performance_events', around);
+  assert.deepEqual(first.coverage, report.coverage);
+  assert.ok(first.events.some((e: {kind: string}) => e.kind === 'mark'));
+  assert.equal(first.events.length, 200);
+  assert.ok(Buffer.byteLength(JSON.stringify(first)) <= 65536);
+  const second = await call('get_performance_events', { ...around, offset: first.nextOffset });
+  assert.equal(second.nextOffset, null);
+  assert.equal(first.events.length + second.events.length, session.frozen(id).events.length);
+  assert.ok(!JSON.stringify([report, first, second, session.frozen(id)]).includes('PRIVATE'));
+  await assert.rejects(call('get_performance_events', { recordingId: id, start: 0, end: 30001 }));
+  await assert.rejects(call('get_performance_events', { ...around, limit: 201 }));
+  await assert.rejects(call('get_performance_events', { ...around, recordingId: 'expired' }), /unavailable/);
+  session.share(id, false);
+  await assert.rejects(call('get_performance_events', around), /unavailable/);
+  session.share(id, true);
+  await followMcp(false, controls);
+  await unavailable();
+  session.share(id, true);
+  session.begin(id);
+  await unavailable();
+  session.quit();
+
   // Logs and reports.
   const { logs } = await call('list_logs', { query: 'q12', matches_only: true });
   assert.deepEqual(logs[0].reports, [{ id: 'report-1', report: 'Match Report', errors: 1, warnings: 0 }]);
   assert.equal((await call('list_logs', { query: 'q13' })).total, 0);
   assert.deepEqual((await call('list_reports', { alerts_only: true })).reports[0].alerts, ['error: Brownout']);
-  const report = await call('get_report', { report: 'report-1' });
-  assert.deepEqual([report.alerts[0].time, report.alerts[0].clock, report.alerts[0].signal], [42, 'Teleop 0:22', problem.key]);
-  assert.deepEqual(report.sections[1].signals, [{ signal: problem.key, unit: 'V', min: 6.5, max: 12 }]);
+  const robotReport = await call('get_report', { report: 'report-1' });
+  assert.deepEqual([robotReport.alerts[0].time, robotReport.alerts[0].clock, robotReport.alerts[0].signal], [42, 'Teleop 0:22', problem.key]);
+  assert.deepEqual(robotReport.sections[1].signals, [{ signal: problem.key, unit: 'V', min: 6.5, max: 12 }]);
   await assert.rejects(call('get_report', { report: '../settings' }), /no report/);
   assert.equal((await call('find_signals', { log: logPath, query: 'battery' })).signals[0].signal, problem.key);
   const [read] = await call('read_signals', { log: logPath, signals: ['power/batteryVoltage'], start: 41, end: 43 });

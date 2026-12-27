@@ -8,6 +8,7 @@ declare global {
   const __APP_VERSION__: string;
   interface Window {
     // Put there by the preload script (src/preload/index.ts).
+    recorder: import('@shared/performance').RecorderBridge;
     diagnostics: DiagnosticsApi;
     onSyncState: (receive: (change: SyncChange) => void) => () => void;
     onShareRequest: (receive: () => void) => () => void;

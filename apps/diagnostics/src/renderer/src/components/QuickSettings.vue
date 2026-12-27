@@ -3,6 +3,7 @@ import '@material/web/button/filled-button';
 import '@material/web/button/outlined-button';
 import { ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import PerformanceSettings from './PerformanceSettings.vue';
 import AppDialog from '@greybots/common/components/AppDialog.vue';
 import Switch from '@greybots/common/components/Switch.vue';
 import { useViewModeStore } from '@greybots/common/stores/view-mode-store';
@@ -70,6 +71,7 @@ function allSettings() {
       </div>
     </div>
 
+    <PerformanceSettings :open="open" :server="!!mcp?.running" />
     <div class="row">
       <label for="mcp-switch">Enable MCP server</label>
       <Switch id="mcp-switch" aria-label="Enable MCP server" :disabled="busy || !mcp" :model-value="mcp?.enabled ?? false" @update:model-value="setMcp($event as boolean)"></Switch>

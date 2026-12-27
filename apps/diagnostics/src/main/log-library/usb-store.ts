@@ -6,7 +6,7 @@
 // the ID in it (usb-memory.ts): never by its name or where it's mounted.
 
 import { app, dialog, Notification } from 'electron';
-import { createReadStream, promises as fs } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 
 import type { TransferProgress } from '@shared/log-library';
@@ -15,6 +15,7 @@ import { runImport } from '../import-service';
 import { importExtensions } from '../import/importer';
 import { ioLog } from '../io-log';
 import { LocalReader } from '../offload/readers';
+import { recording } from '../performance/recorder';
 import { loadSettings } from '../settings-store';
 import { ensureStorageLayout } from '../storage';
 import { dispatch, sync, type Work } from '../sync/engine';
@@ -22,6 +23,7 @@ import type { Plan, Task } from '../sync/planner';
 import { copyId, type Copy, type SyncEvent } from '../sync/state';
 import { showUsbImport, usbStatus } from '../usb-service';
 import { addSeen, loadSeen, seenKey } from '../usb/seen';
+import { claimUsbFiles } from './usb-claim';
 import { copyAll } from './copying';
 import { receiveFile, targetPath } from './files';
 import { usbPlace } from './hashes';
@@ -155,10 +157,12 @@ async function readUsb({ signal }: Work): Promise<Copy[]> {
     for (const name of usbImportFolders) {
       const path = join(root, name);
       if (!(await fs.lstat(path).catch(() => null))?.isDirectory()) continue;
-      await new LocalReader().walk(path, importExtensions, 8, async (found) => {
+      await new LocalReader(true).walk(path, importExtensions, 8, async (found) => {
         for (const f of found) {
           signal.throwIfAborted();
+          const metadata = recording?.usb('usbMetadata');
           const stat = await fs.lstat(f.path).catch(() => null);
+          metadata?.(1, !stat);
           if (copies.has(f.path) || !stat?.isFile()) continue;
           const inside = relative(root, f.path).split(sep).join('/');
           const modified = stat.mtime.toISOString();
@@ -197,7 +201,7 @@ const push = (tasks: Task[], work: Work) => copyAll('usb', 'push', tasks, work, 
   }
   const root = folder.path;
   const target = await targetPath(root, [usbExportFolder, ...copy.ref.split('/')]);
-  await receiveFile(target, createReadStream(pathOf(copy)!), copy, work.signal, update, shorter?.ref === target ? shorter : undefined);
+  await receiveFile(target, pathOf(copy)!, copy, work.signal, update, shorter?.ref === target ? shorter : undefined);
   await written({ store: 'usb', ref: target, robot: copy.robot, recorded: copy.recorded, hash: copy.hash, drive: root, inFolder: true });
 });
 
@@ -210,6 +214,7 @@ const labelOf = (root: string) => usbStatus().drives.find((d) => d.root === root
 
 async function importLogs(tasks: Task[], work: Work) {
   const settings = await loadSettings();
+  const grouped = recording?.usb('usbGroup');
   const byDrive = new Map<string, { key: string; copy: Copy; replaces?: string; request?: number }[]>();
   for (const task of tasks) {
     const copy = task.kind === 'copy' ? sync.state.copies.get(task.id) : undefined;
@@ -218,10 +223,18 @@ async function importLogs(tasks: Task[], work: Work) {
     byDrive.set(copy.drive!, [...list, { key: task.key, copy, replaces: task.replaces, request: task.request }]);
   }
   const wanted = new Map(tasks.map((task) => [task.key, task]));
+  grouped?.(tasks.length);
   for (const [root, all] of byDrive) {
-    const files = all.filter(({ key }) => work.claim(wanted.get(key)!));
+    const files = claimUsbFiles(all, wanted, work);
     if (!files.length) continue;
-    await importFrom(root, files, settings.teamNumber, work);
+    const imported = recording?.usb('usbImport');
+    try {
+      await importFrom(root, files, settings.teamNumber, work);
+      imported?.(files.length);
+    } catch (error) {
+      imported?.(files.length, true);
+      throw error;
+    }
     if (work.signal.aborted) return;
   }
 }

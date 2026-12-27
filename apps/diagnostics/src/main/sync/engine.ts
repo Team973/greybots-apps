@@ -6,6 +6,7 @@
 // that do each kind of task. They never start work for one another.
 
 import type { Source } from '@shared/log-library';
+import { recording } from '../performance/recorder';
 import { plan, type CopyTask, type Lane, type Plan, type Task } from './planner';
 import { apply, initialState, type CopyId, type SyncEvent, type SyncState } from './state';
 
@@ -71,6 +72,7 @@ export class SyncEngine {
   }
 
   dispatch(...events: SyncEvent[]) {
+    recording?.dispatch(this, events.length);
     for (const event of events) apply(this.state, event);
     this.changes.push(...events);
     this.stale = true;
@@ -114,19 +116,28 @@ export class SyncEngine {
   private schedule() {
     if (this.scheduled) return;
     this.scheduled = true;
+    recording?.schedule(this);
     setImmediate(() => {
+      recording?.run(this);
       this.scheduled = false;
       this.run();
     });
   }
 
-  private replan() {
+  private replan(inline = true) {
     this.stale = false;
-    this.current = plan(this.state, this.now());
+    const finish = recording?.plan(this, inline);
+    try {
+      this.current = plan(this.state, this.now());
+    } catch (error) {
+      finish?.(0, 0, true);
+      throw error;
+    }
+    finish?.(this.current.tasks.length, this.current.held.length, false);
   }
 
   private run() {
-    this.replan();
+    this.replan(false);
     for (const running of this.lanes.values()) if (!this.stillWanted(running)) running.controller.abort();
     this.endRequests();
 

@@ -37,6 +37,19 @@ test('the newest log and Hoot session are live until they stop growing or are re
   const next = new LiveWatch();
   next.look([...old, ...now], [root], 0);
   assert.deepEqual(names(next.look([...old, ...now, found('WPILIB_TBD_1.wpilog', 1, 9), found('c/rio.hoot', 1, 9)], [root], 1)), ['WPILIB_TBD_1.wpilog', 'c/rio.hoot']);
+  // Even if they'd grown since the last look, before it restarted.
+  const restarted = new LiveWatch();
+  restarted.look([...old, ...now], [root], 0);
+  const longer = now.map((file) => ({ ...file, size: 20, modified: at(8) }));
+  const after = [found('WPILIB_3.wpilog', 1, 9), found('c/rio.hoot', 1, 9)];
+  assert.deepEqual(names(restarted.look([...old, ...longer, ...after], [root], 1)), ['WPILIB_3.wpilog', 'c/rio.hoot'], 'finished at the first look');
+  // Another bus's log in the same session, or a new log of the other kind,
+  // doesn't finish one that's growing. Nor do old logs that turn up (a USB
+  // drive plugged into the robot).
+  const same = new LiveWatch();
+  same.look([...old, ...now], [root], 0);
+  assert.deepEqual(names(same.look([...old, ...longer, found('b/can2.hoot', 1, 9), found('WPILIB_0.wpilog', 10, 0)], [root], 1)),
+    ['WPILIB_2.wpilog', 'b/can.hoot', 'b/can2.hoot', 'b/rio.hoot']);
   // Growing with an older time (its clock isn't set): live all the same.
   const unset = new LiveWatch();
   unset.look([found('a/x.hoot', 1, 1), found('b/y.hoot', 1, 5)], [root], 0);
@@ -113,9 +126,10 @@ test('while connected, only finished logs are fetched; the last is settled when 
   assert.deepEqual([...sync.state.copies.values()].filter((f) => f.store === 'robot').map((f) => f.bytes), [100, 80], 'the library sees them as they are now');
   assert.equal(await isLive(second), true);
 
-  // Robot code restarts: the old log's finished, and is fetched whole. The
-  // new one isn't until it's finished too.
-  files = [...files, found('WPILIB_20261225_030000.wpilog', 5, 20)];
+  // Robot code restarts: the old log's finished, and is fetched whole, with
+  // what it grew by since the last look. The new one isn't until it's
+  // finished too.
+  files = [files[0], { ...files[1], size: 90, modified: at(9) }, found('WPILIB_20261225_030000.wpilog', 5, 20)];
   // Not while it's being driven.
   refusal = 'the robot is enabled';
   await look();
@@ -127,7 +141,7 @@ test('while connected, only finished logs are fetched; the last is settled when 
   assert.deepEqual(reads, [posix.basename(second)]);
   assert.equal(offloadStatus().waiting, '');
   assert.equal(await isLive(second), false);
-  assert.equal((await fs.stat(join(data, (await here(second))!))).size, 80);
+  assert.equal((await fs.stat(join(data, (await here(second))!))).size, 90);
   assert.equal(offloadStatus().clearable?.files.length, 2, 'added to what may be cleared');
   files = [files[0], files[1], { ...files[2], size: 6, modified: at(21) }];
   await look();

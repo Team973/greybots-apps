@@ -8,7 +8,10 @@ import { dispatch } from './sync/engine';
 import { Publisher, stateChanged, publishTo } from './sync/publisher';
 import { incomingShare } from '@shared/share';
 import { createShare, resolveShare } from './share-service';
-import type { DiagnosticsApi } from '@shared/ipc';
+import { pathToFileURL } from 'node:url';
+import { registerRecorder, observeWindow } from './performance/bridge';
+import { recording } from './performance/recorder';
+import { ipcChannels, type DiagnosticsApi } from '@shared/ipc';
 import type { OpenRequest } from '@shared/mcp';
 import { libraryKinds, type LibraryKind } from '@shared/library';
 import { newStarters, outdatedStarter, starterLibrary } from '@shared/starters';
@@ -95,6 +98,7 @@ function createWindow() {
   });
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
 
+  observeWindow(mainWindow);
   loadPage(mainWindow);
 }
 
@@ -564,8 +568,27 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     if (app.isPackaged) app.setAsDefaultProtocolClient('greybots-diagnostics');
+    registerRecorder(() => mainWindow, (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) ||
+      pathToFileURL(join(__dirname, '../renderer/index.html')).href);
     for (const [channel, handler] of Object.entries(handlers)) {
-      ipcMain.handle(channel, (_event, ...args: unknown[]) => (handler as (...a: unknown[]) => unknown)(...args));
+      const index = ipcChannels.indexOf(channel as keyof DiagnosticsApi);
+      const call = handler as (...a: unknown[]) => unknown;
+      ipcMain.handle(channel, (event, ...args: unknown[]) => {
+        if (!recording || event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return call(...args);
+        const finish = recording.ipc(index);
+        try {
+          return Promise.resolve(call(...args)).then(value => {
+            finish(false);
+            return value;
+          }, error => {
+            finish(true);
+            throw error;
+          });
+        } catch (error) {
+          finish(true);
+          throw error;
+        }
+      });
     }
 
     // A data folder that can't be made (a missing drive, say) mustn't stop

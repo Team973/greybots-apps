@@ -3,6 +3,7 @@ import { extname, join, posix } from 'node:path';
 import { Readable } from 'node:stream';
 import { Client, type FileEntryWithStats, type SFTPWrapper } from 'ssh2';
 
+import { recording } from '../performance/recorder';
 import { controllerProfiles, type ControllerProfile, type RobotController } from '@shared/robot-controller';
 import type { RobotEntry, RobotFiles } from './clear';
 import { isMacCompanion } from '@shared/offload';
@@ -319,22 +320,28 @@ export async function connectToRobot(
 }
 
 export class LocalReader implements FileReader {
+  constructor(private usb = false) {}
   readonly connected = true;
 
   walk(directory: string, extensions: string[], depth: number, onFiles: OnFiles): Promise<void> {
     return walkTree(directory, depth, async (folder) => {
+      const listed = this.usb ? recording?.usb('usbDirectory') : undefined;
       let entries;
       try {
         entries = await fs.readdir(folder, { withFileTypes: true });
       } catch {
+        listed?.(0, true);
         return { folders: [], files: [] };
       }
+      listed?.(entries.length);
       const folders = entries.filter((entry) => entry.isDirectory()).map((entry) => join(folder, entry.name));
       const wanted = entries.filter((entry) => entry.isFile() && !isMacCompanion(entry.name) && matches(entry.name, extensions));
       // Every file's size and time at once, not one after another.
       const files = (await Promise.all(wanted.map(async (entry) => {
         const path = join(folder, entry.name);
+        const metadata = this.usb ? recording?.usb('usbMetadata') : undefined;
         const stat = await fs.stat(path).catch(() => null);
+        metadata?.(1, !stat);
         return stat ? { path, name: entry.name, size: stat.size, modified: stat.mtime } : null;
       }))).filter((file): file is FoundFile => file !== null);
       return { folders, files };

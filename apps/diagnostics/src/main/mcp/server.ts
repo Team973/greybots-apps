@@ -16,6 +16,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 
 import { connectPrompt, mcpPort, type McpStatus } from '@shared/mcp';
+import { shareRecording } from '../performance/sharing';
 import { loadSettings } from '../settings-store';
 import { linkPath, linkTarget } from './links';
 import { openRequest } from './open';
@@ -117,6 +118,7 @@ let turn: Promise<unknown> = Promise.resolve();
 // Starts or stops it to match what's wanted, one change at a time.
 export function followMcp(on: boolean, controls: Omit<Controls, 'link'>): Promise<void> {
   const done = turn.then(async () => {
+    if (!on) shareRecording();
     if (on === !!listening) return;
     problem = '';
     if (!on) {
