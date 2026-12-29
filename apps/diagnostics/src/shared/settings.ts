@@ -17,8 +17,8 @@ export interface Settings {
   driveUploadWorkers: number;
   robotLibrary: boolean;
   usbLibrary: boolean;
-  // Google Drive's on. Kept here rather than with the sign-in, which is
-  // encrypted: with Drive off, the system's keyring is never touched.
+  // Google Drive's on. Kept here rather than with the sign-in: with
+  // Drive off, that's never read.
   driveLibrary: boolean;
   // An AI assistant on this computer can use the app (main/mcp/).
   mcpServer: boolean;
