@@ -41,7 +41,7 @@ Every change goes through a pull request. Nobody pushes to `main` directly.
    WIP check fails until it's removed.
 6. **Code review.** Someone other than the author reads the PR before it's
    merged. Claude Code's `/code-review` is a useful first pass but doesn't
-   replace a person. The CI check for the app (see [CI](#ci)) must pass.
+   replace a person. The CI checks (see [CI](#ci)) must pass.
    Fix review comments with new commits on the same branch.
 7. **Merge** with **Squash and merge**, so each PR is one commit on `main`
    titled `<PR title> (#<number>)`. GitHub deletes the branch afterwards.
@@ -100,17 +100,26 @@ the page is right.
 
 ## CI
 
-Each app has a GitHub Actions workflow that runs on PRs touching that app
-(or `packages/common`, `package.json` or `package-lock.json`) and on pushes
-to `main`:
+The **CI** workflow (`.github/workflows/ci.yaml`) runs on every PR and on
+pushes to `main`. Its `changes` job works out which checks the changed files
+need, and only those run:
 
-- **GreyScout, Preflight, Workshop, Hub CI:** unit tests and the app's build
-  (which type-checks). GreyScout's also tests the TBA sync tools (Python,
-  with uv).
-- **Diagnostics CI:** unit tests and the installer build.
-- **Juice CI:** the dashboard's unit tests and build, and the service's tests
-  (Python, with uv).
-- **Common CI:** the unit tests of `packages/common`.
+| Check | What it runs | Runs when these change |
+|---|---|---|
+| `greyscout`, `hub`, `preflight`, `workshop` | unit tests and the build (which type-checks) | the app, `packages/common` |
+| `juice` | the dashboard's unit tests and build | the app, `packages/common/testing` |
+| `diagnostics` | unit tests and the installers, on Windows, macOS and Linux | the app, `packages/common` |
+| `common` | the shared package's unit tests | `packages/common` |
+| `greyscout-util`, `juice-service` | the Python tests | `apps/greyscout/util`, `apps/juice/service` |
+
+- `package.json` and `package-lock.json` run a check only if something it
+  installs changed, so a new dependency in one app doesn't run the others.
+  Shared tools (Vite, TypeScript) run every npm check.
+- Docs, `supabase/`, and the other workflows run no checks. Changing CI
+  itself, or a file the rules don't know, runs them all.
+- The rules are in `scripts/ci-affected.mjs`. A new app needs an entry in its
+  `checks`. To see what your branch would run (it counts committed changes):
+  `node scripts/ci-affected.mjs $(git merge-base origin/main HEAD)`.
 
 ## Deploys and releases
 

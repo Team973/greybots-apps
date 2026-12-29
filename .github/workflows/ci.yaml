@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  # Works out which of the checks below the changed files need. The rules are
+  # in scripts/ci-affected.mjs.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      node: ${{ steps.affected.outputs.node }}
+      python: ${{ steps.affected.outputs.python }}
+      diagnostics: ${{ steps.affected.outputs.diagnostics }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: node --test scripts/ci-affected.test.mjs
+      # A PR is checked out as its merge into main, so the commit before is
+      # main without it. A push is compared with what main was before.
+      - id: affected
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$BEFORE" ]; then
+            git fetch --quiet --depth=1 origin "$BEFORE" || true
+          fi
+          node scripts/ci-affected.mjs "${BEFORE:-HEAD^1}"
+
+  # Unit tests, then type-check and build (packages/common has no build).
+  node:
+    needs: changes
+    if: needs.changes.outputs.node != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.changes.outputs.node) }}
+    name: ${{ matrix.check.name }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run test -w ${{ matrix.check.path }}
+      - run: npm run build -w ${{ matrix.check.path }} --if-present
+
+  # GreyScout's TBA sync tools and the Juice service.
+  python:
+    needs: changes
+    if: needs.changes.outputs.python != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.changes.outputs.python) }}
+    name: ${{ matrix.check.name }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ matrix.check.path }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.check.python }}
+      - run: uv sync --locked
+      - run: uv run pytest
+
+  # Runs the unit tests, then type-checks, builds, and packages the app on
+  # each operating system it runs on. The installers are attached to the
+  # workflow run.
+  diagnostics:
+    needs: changes
+    if: needs.changes.outputs.diagnostics != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    name: diagnostics (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run test:diagnostics
+      - run: npm run dist:diagnostics
+      - uses: actions/upload-artifact@v4
+        with:
+          name: greybots-diagnostics-${{ matrix.os }}
+          path: |
+            apps/diagnostics/release/*.exe
+            apps/diagnostics/release/*.AppImage
+            apps/diagnostics/release/*.dmg
+          if-no-files-found: error
