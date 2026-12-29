@@ -702,8 +702,9 @@ Subsystem and robot are free text with suggestions (`src/lib/subsystems.ts`).
   Directory = `apps/preflight`** (framework preset: Vite). `vercel.json`
   handles the SPA rewrite and makes sure `sw.js` and the manifest aren't
   cached by the CDN, so updates reach devices.
-- **CI**: `.github/workflows/preflight-ci.yaml` type-checks and builds on
-  every PR that touches `apps/preflight` or `packages/common`.
+- **CI**: the `preflight` check (`.github/workflows/ci.yaml`) tests,
+  type-checks and builds on every PR that touches `apps/preflight` or
+  `packages/common`.
 - Build output (`apps/preflight/dist`) is gitignored. Unlike GreyScout, it
   isn't committed.
 
