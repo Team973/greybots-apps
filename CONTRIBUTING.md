@@ -55,15 +55,30 @@ Run these from the repo root before opening a PR:
 
 | App | Type-check | Build | Tests |
 |---|---|---|---|
-| GreyScout | `npm run type-check` | `npm run build` | — |
-| Preflight | `npm run type-check:preflight` | `npm run build:preflight` | — |
-| Workshop | `npm run type-check:workshop` | `npm run build:workshop` | — |
-| Hub | `npm run type-check:hub` | `npm run build:hub` | — |
+| GreyScout | `npm run type-check` | `npm run build` | `npm test`, and `cd apps/greyscout/util && uv run pytest` |
+| Preflight | `npm run type-check:preflight` | `npm run build:preflight` | `npm run test:preflight` |
+| Workshop | `npm run type-check:workshop` | `npm run build:workshop` | `npm run test:workshop` |
+| Hub | `npm run type-check:hub` | `npm run build:hub` | `npm run test:hub` |
 | Diagnostics | `npm run type-check:diagnostics` | `npm run build:diagnostics` | `npm run test:diagnostics` |
-| Juice | `npm run type-check:juice` | `npm run build:juice` | `cd apps/juice/service && uv run pytest` |
+| Juice | `npm run type-check:juice` | `npm run build:juice` | `npm run test:juice`, and `cd apps/juice/service && uv run pytest` |
 
 A change to `packages/common` can break every app, so type-check all of
-them.
+them, and run its own tests with `npm run test:common`.
+
+### Unit tests
+
+A web app's tests are in its `test/` folder and run with
+[Vitest](https://vitest.dev) (Diagnostics has its own runner,
+`apps/diagnostics/test/run.mjs`). A bug fix or a new rule gets a test that
+fails without it.
+
+- Tests never reach the real Supabase project. `packages/common/testing`
+  swaps in a fake client for every test, and `fetch` fails. Set
+  `fake.respond` to answer a request, and look at `fake.requests` to check
+  what was asked for. The fake doesn't apply filters or the database's own
+  rules (RLS, triggers), so those aren't covered.
+- They run in the shop's time zone (America/Los_Angeles) everywhere.
+- While writing one, `npx vitest` in the app's folder reruns on every save.
 
 GreyScout's `apps/greyscout/dist/` is tracked in git. After building it,
 put it back so the build output doesn't end up in your commit:
@@ -89,11 +104,13 @@ Each app has a GitHub Actions workflow that runs on PRs touching that app
 (or `packages/common`, `package.json` or `package-lock.json`) and on pushes
 to `main`:
 
-- **Preflight, Workshop, Hub CI:** `npm ci` and the app's build (which
-  type-checks).
+- **GreyScout, Preflight, Workshop, Hub CI:** unit tests and the app's build
+  (which type-checks). GreyScout's also tests the TBA sync tools (Python,
+  with uv).
 - **Diagnostics CI:** unit tests and the installer build.
-- **Juice CI:** the dashboard build and the service's tests (Python, with uv).
-- GreyScout has no CI workflow yet, so run its checks yourself.
+- **Juice CI:** the dashboard's unit tests and build, and the service's tests
+  (Python, with uv).
+- **Common CI:** the unit tests of `packages/common`.
 
 ## Deploys and releases
 

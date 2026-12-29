@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'apps/juice/**'
+      - 'packages/common/testing/**'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/juice-ci.yaml'
@@ -11,6 +12,7 @@ on:
     branches: [main]
     paths:
       - 'apps/juice/**'
+      - 'packages/common/testing/**'
 
 jobs:
   dashboard:
@@ -22,6 +24,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npm run test:juice
       - run: npm run build:juice
 
   service:

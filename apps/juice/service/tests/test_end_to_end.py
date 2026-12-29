@@ -34,7 +34,8 @@ def test_simulated_installation(tmp_path):
         def channels():
             return {c["node_id"]: c for c in client.get("/api/state").json()["channels"]}
 
-        ch = wait_for(lambda: (c := channels()) and c[0]["status"] and c[1]["acc"] and c)
+        # The boards report one after another, so wait for each one read below.
+        ch = wait_for(lambda: (c := channels()) and all(c[n]["status"] for n in (0, 7, 9)) and c[1]["acc"] and c)
         assert ch[0]["comm"] == "online"
         assert ch[0]["firmware"] == "1.0" and not ch[0]["firmware_mismatch"]
         assert ch[0]["direction"] == "charging" and ch[0]["vi"]["current_ma"] > 0
