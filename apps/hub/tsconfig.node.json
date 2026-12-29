@@ -5,7 +5,8 @@
     "vitest.config.*",
     "cypress.config.*",
     "nightwatch.conf.*",
-    "playwright.config.*"
+    "playwright.config.*",
+    "../../packages/common/testing/vitest-base.ts"
   ],
   "compilerOptions": {
     "composite": true,

@@ -1,0 +1,26 @@
+name: Common CI
+
+on:
+  pull_request:
+    paths:
+      - 'packages/common/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/common-ci.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/common/**'
+
+jobs:
+  # The code every app shares. (Each app's own CI also runs when it changes.)
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run test:common
