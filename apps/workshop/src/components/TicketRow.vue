@@ -10,7 +10,7 @@ import { useDirectoryStore } from '@/stores/directory-store';
 // One ticket in a list: number, title, status, who, and when. The whole row
 // opens the ticket (the title link covers it); the `actions` slot sits at the
 // end of the row, above that, so its buttons still work (remove from plan,
-// move...).
+// move...), and the `select` slot at the start (a checkbox to pick it).
 const props = withDefaults(defineProps<{ ticket: Ticket; showMilestone?: boolean }>(), { showMilestone: false });
 
 const auth = useAuthStore();
@@ -28,6 +28,9 @@ const milestone = computed(() => (props.showMilestone ? directory.milestone(prop
 
 <template>
   <li class="ticket-row" :class="{ closed: ticket.status === 'closed', mine }">
+    <div v-if="$slots.select" class="select">
+      <slot name="select" />
+    </div>
     <div class="main">
       <RouterLink :to="`/tickets/${ticket.number}`" class="title">
         <span class="number">#{{ ticket.number }}</span> {{ ticket.title }}
@@ -67,6 +70,13 @@ const milestone = computed(() => (props.showMilestone ? directory.milestone(prop
 
 .ticket-row.closed .title {
   opacity: 0.65;
+}
+
+/* Above the stretched link, so ticking it doesn't open the ticket. */
+.select {
+  position: relative;
+  z-index: 1;
+  display: flex;
 }
 
 .main {
