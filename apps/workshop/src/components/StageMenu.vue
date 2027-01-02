@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, ref, watch, type CSSProperties } from 'vue';
 import type { StageChoice, TicketStatus } from '@/lib/tickets';
 
 // The ticket's stage as a pill in its colour. With choices, clicking it opens
@@ -14,6 +14,28 @@ const open = ref(false);
 const root = ref<HTMLElement | null>(null);
 const button = ref<HTMLButtonElement | null>(null);
 const items = ref<HTMLButtonElement[]>([]);
+const menu = ref<HTMLElement | null>(null);
+
+// The menu is a popover: drawn over the whole page, so the cards below it
+// don't cover it and the board it's in doesn't cut it off. It sits under the
+// button, lined up with its right edge, or above if there isn't room below.
+const menuStyle = ref<CSSProperties>({});
+function place() {
+  const box = button.value?.getBoundingClientRect();
+  const size = menu.value?.getBoundingClientRect();
+  if (!box || !size) return;
+  const up = box.bottom + 6 + size.height > window.innerHeight && box.top - 6 - size.height > 0;
+  menuStyle.value = {
+    left: `${Math.max(8, box.right - size.width)}px`,
+    top: `${up ? box.top - 6 - size.height : box.bottom + 6}px`
+  };
+}
+// Keep it next to the button while anything scrolls or the window resizes.
+function follow(on: boolean) {
+  const method = on ? 'addEventListener' : 'removeEventListener';
+  window[method]('scroll', place, true);
+  window[method]('resize', place);
+}
 
 function onPointerDown(event: PointerEvent) {
   if (root.value && !root.value.contains(event.target as Node)) open.value = false;
@@ -21,13 +43,20 @@ function onPointerDown(event: PointerEvent) {
 watch(open, async (isOpen) => {
   if (isOpen) {
     document.addEventListener('pointerdown', onPointerDown, true);
+    follow(true);
     await nextTick();
-    items.value[0]?.focus();
+    menu.value?.showPopover?.();
+    place();
+    items.value[0]?.focus({ preventScroll: true });
   } else {
+    follow(false);
     document.removeEventListener('pointerdown', onPointerDown, true);
   }
 });
-onBeforeUnmount(() => document.removeEventListener('pointerdown', onPointerDown, true));
+onBeforeUnmount(() => {
+  follow(false);
+  document.removeEventListener('pointerdown', onPointerDown, true);
+});
 
 function close(refocus = true) {
   open.value = false;
@@ -65,7 +94,7 @@ function onKeydown(event: KeyboardEvent) {
     </button>
     <span v-else-if="!compact" class="pill static">{{ label }}</span>
 
-    <div v-if="open" class="menu" role="menu" :aria-label="`Move from ${label} to`">
+    <div v-if="open" ref="menu" popover="manual" class="menu" :style="menuStyle" role="menu" :aria-label="`Move from ${label} to`">
       <button
         v-for="choice in choices"
         :key="choice.to"
@@ -137,10 +166,10 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 20;
+  position: fixed;
+  inset: auto;
+  z-index: 1000;
+  margin: 0;
   display: flex;
   flex-direction: column;
   min-width: 220px;

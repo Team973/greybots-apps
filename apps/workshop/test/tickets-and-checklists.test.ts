@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fake } from '@testing/fake-supabase'
 import { addAutoChecklists, canAssign, canChangeOwner, canRemove, canTick, fetchComingChecklists, fetchSessionChecklists, openStepsFor, progress, saveTemplate, type FullChecklist } from '@/lib/checklists'
+import { searchOptions } from '@/lib/search'
 import { groupSteps, moveRow, newRow, toRows, toSteps } from '@/lib/checklistSections'
 import { chartTickets } from '@/lib/dashboard'
 import { boardOrder, createTicket, fetchTickets, isOverdue, stageChoicesFor, statusText, ticketMatches, updateTicketFields } from '@/lib/tickets'
@@ -75,6 +76,19 @@ describe('finding tickets', () => {
     expect(fake.requests[0].op('neq')).toEqual(['status', 'closed'])
     expect(fake.requests[1].op('eq')).toEqual(['status', 'closed'])
     expect(fake.requests[1].op('or')).toEqual(['owner_id.eq.u1,assignee_ids.cs.{u1}'])
+  })
+})
+
+describe('search boxes', () => {
+  const options = ['Drivetrain', 'Code: autos', 'Autonomous', 'Pit cart'].map((name) => ({ id: name, name }))
+  const found = (q: string) => searchOptions(options, q).map((o) => o.name)
+
+  it('finds options by any part of the name, words starting with it first', () => {
+    expect(found(' ')).toHaveLength(4)
+    expect(found('AUTO')).toEqual(['Code: autos', 'Autonomous'])
+    expect(found('tr')).toEqual(['Drivetrain'])
+    expect(found('art')).toEqual(['Pit cart'])
+    expect(found('zzz')).toEqual([])
   })
 })
 
