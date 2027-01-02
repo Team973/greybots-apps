@@ -3091,7 +3091,9 @@ CREATE POLICY "Enable update for leads and admins" ON public."WorkshopSessionTic
 CREATE POLICY "Enable delete for leads and admins" ON public."WorkshopSessionTicket" FOR DELETE TO authenticated USING ((SELECT public.workshop_role()) IN ('lead', 'admin'));
 
 -- ---------------------------------------------------------------------------
--- Workshop checklists (see supabase/migrations/20261117120000_workshop_checklists.sql)
+-- Workshop checklists (see supabase/migrations/20261117120000_workshop_checklists.sql
+-- and 20270101120000_workshop_end_of_shop_checklist.sql, which also adds the
+-- End of Shop Checklist itself)
 -- ---------------------------------------------------------------------------
 
 -- Workshop: checklists. A checklist template is a list of steps the team
@@ -3121,6 +3123,9 @@ CREATE TABLE IF NOT EXISTS public."WorkshopChecklistTemplate" (
     "description" text NOT NULL DEFAULT '',
     -- Archived rather than deleted; archived ones can't be added to sessions.
     "archived" boolean NOT NULL DEFAULT false,
+    -- Added to each shop session (not driver practice) by itself, owned by the
+    -- shop boss. Leads and admins set it.
+    "every_shop_session" boolean NOT NULL DEFAULT false,
     "created_at" timestamp with time zone NOT NULL DEFAULT now(),
     "created_by" uuid DEFAULT auth.uid() REFERENCES public."User"("user_id") ON DELETE SET NULL,
     "updated_at" timestamp with time zone NOT NULL DEFAULT now(),
@@ -3130,6 +3135,10 @@ CREATE TABLE IF NOT EXISTS public."WorkshopChecklistTemplate" (
 CREATE TABLE IF NOT EXISTS public."WorkshopChecklistTemplateStep" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     "template_id" uuid NOT NULL REFERENCES public."WorkshopChecklistTemplate"("id") ON DELETE CASCADE,
+    -- The heading it's under ("Machines"), and the group within that
+    -- ("Laser"); '' for neither.
+    "section" text NOT NULL DEFAULT '',
+    "subsection" text NOT NULL DEFAULT '',
     "title" text NOT NULL CHECK (btrim("title") <> ''),
     "details" text NOT NULL DEFAULT '',
     "sort_order" double precision NOT NULL DEFAULT 0
@@ -3164,6 +3173,10 @@ CREATE INDEX IF NOT EXISTS "workshop_checklist_owner_idx" ON public."WorkshopChe
 CREATE TABLE IF NOT EXISTS public."WorkshopChecklistStep" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     "checklist_id" uuid NOT NULL REFERENCES public."WorkshopChecklist"("id") ON DELETE CASCADE,
+    -- The heading it's under ("Machines"), and the group within that
+    -- ("Laser"); '' for neither.
+    "section" text NOT NULL DEFAULT '',
+    "subsection" text NOT NULL DEFAULT '',
     "title" text NOT NULL CHECK (btrim("title") <> ''),
     "details" text NOT NULL DEFAULT '',
     "sort_order" double precision NOT NULL DEFAULT 0,
@@ -3177,6 +3190,14 @@ CREATE TABLE IF NOT EXISTS public."WorkshopChecklistStep" (
 
 CREATE INDEX IF NOT EXISTS "workshop_checklist_step_checklist_idx" ON public."WorkshopChecklistStep" ("checklist_id", "sort_order");
 CREATE INDEX IF NOT EXISTS "workshop_checklist_step_assignee_idx" ON public."WorkshopChecklistStep" ("assignee_id") WHERE "completed_at" IS NULL;
+
+-- Which every-shop-session templates a session has been given, so one a lead
+-- takes off stays off.
+CREATE TABLE IF NOT EXISTS public."WorkshopSessionAutoChecklist" (
+    "session_id" uuid NOT NULL REFERENCES public."WorkshopSession"("id") ON DELETE CASCADE,
+    "template_id" uuid NOT NULL REFERENCES public."WorkshopChecklistTemplate"("id") ON DELETE CASCADE,
+    PRIMARY KEY ("session_id", "template_id")
+);
 
 -- Whether someone can own a checklist or be given one of its steps: a member
 -- or above in Workshop (observers can't tick anything off).
@@ -3195,9 +3216,10 @@ $$;
 -- ---------------------------------------------------------------------------
 
 -- Create a template (p_id null) or replace an existing one's name,
--- description, and steps. p_steps is a JSON array of {"title", "details"}, in
--- order. Returns the template's id.
-CREATE OR REPLACE FUNCTION public.workshop_save_checklist_template("p_id" uuid, "p_name" text, "p_description" text, "p_steps" jsonb)
+-- description, and steps. p_steps is a JSON array of
+-- {"section", "subsection", "title", "details"}, in order.
+-- p_every_shop_session null leaves that as it is. Returns the template's id.
+CREATE OR REPLACE FUNCTION public.workshop_save_checklist_template("p_id" uuid, "p_name" text, "p_description" text, "p_steps" jsonb, "p_every_shop_session" boolean DEFAULT NULL)
     RETURNS uuid
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'public'
@@ -3219,12 +3241,16 @@ BEGIN
   END IF;
 
   IF saved_id IS NULL THEN
-    INSERT INTO public."WorkshopChecklistTemplate" ("name", "description", "created_by", "updated_by")
-      VALUES (btrim(p_name), COALESCE(p_description, ''), auth.uid(), auth.uid())
+    IF COALESCE(p_every_shop_session, false) AND public.workshop_role() NOT IN ('lead', 'admin') THEN
+      RAISE EXCEPTION 'Only leads and admins put a checklist on every shop session' USING ERRCODE = '42501';
+    END IF;
+    INSERT INTO public."WorkshopChecklistTemplate" ("name", "description", "every_shop_session", "created_by", "updated_by")
+      VALUES (btrim(p_name), COALESCE(p_description, ''), COALESCE(p_every_shop_session, false), auth.uid(), auth.uid())
       RETURNING "id" INTO saved_id;
   ELSE
     UPDATE public."WorkshopChecklistTemplate"
-      SET "name" = btrim(p_name), "description" = COALESCE(p_description, ''), "updated_at" = now(), "updated_by" = auth.uid()
+      SET "name" = btrim(p_name), "description" = COALESCE(p_description, ''),
+          "every_shop_session" = COALESCE(p_every_shop_session, "every_shop_session"), "updated_at" = now(), "updated_by" = auth.uid()
       WHERE "id" = saved_id;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'No such checklist';
@@ -3232,8 +3258,9 @@ BEGIN
     DELETE FROM public."WorkshopChecklistTemplateStep" WHERE "template_id" = saved_id;
   END IF;
 
-  INSERT INTO public."WorkshopChecklistTemplateStep" ("template_id", "title", "details", "sort_order")
-    SELECT saved_id, btrim(s.value->>'title'), COALESCE(s.value->>'details', ''), s.ordinality
+  INSERT INTO public."WorkshopChecklistTemplateStep" ("template_id", "section", "subsection", "title", "details", "sort_order")
+    SELECT saved_id, btrim(COALESCE(s.value->>'section', '')), btrim(COALESCE(s.value->>'subsection', '')),
+      btrim(s.value->>'title'), COALESCE(s.value->>'details', ''), s.ordinality
     FROM jsonb_array_elements(p_steps) WITH ORDINALITY AS s(value, ordinality);
   RETURN saved_id;
 END;
@@ -3250,6 +3277,9 @@ BEGIN
   IF auth.uid() IS NULL THEN
     RETURN NEW;
   END IF;
+  IF NEW."every_shop_session" IS DISTINCT FROM OLD."every_shop_session" AND public.workshop_role() NOT IN ('lead', 'admin') THEN
+    RAISE EXCEPTION 'Only leads and admins change whether a checklist goes on every shop session' USING ERRCODE = '42501';
+  END IF;
   NEW."id" := OLD."id";
   NEW."created_at" := OLD."created_at";
   NEW."created_by" := OLD."created_by";
@@ -3263,6 +3293,27 @@ $$;
 -- Adding checklists to sessions
 -- ---------------------------------------------------------------------------
 
+-- Copy a template onto a session. The functions below decide who may.
+CREATE OR REPLACE FUNCTION public.workshop_copy_checklist("p_session_id" uuid, "p_template_id" uuid, "p_owner_id" uuid, "p_created_by" uuid)
+    RETURNS uuid
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+DECLARE
+  checklist_id uuid;
+BEGIN
+  INSERT INTO public."WorkshopChecklist" ("template_id", "session_id", "name", "description", "owner_id", "sort_order", "created_by")
+    SELECT t."id", p_session_id, t."name", t."description", p_owner_id,
+      (SELECT COALESCE(max(c."sort_order"), 0) + 1 FROM public."WorkshopChecklist" c WHERE c."session_id" = p_session_id), p_created_by
+    FROM public."WorkshopChecklistTemplate" t WHERE t."id" = p_template_id
+    RETURNING "id" INTO checklist_id;
+  INSERT INTO public."WorkshopChecklistStep" ("checklist_id", "section", "subsection", "title", "details", "sort_order", "assignee_id")
+    SELECT checklist_id, s."section", s."subsection", s."title", s."details", s."sort_order", p_owner_id
+    FROM public."WorkshopChecklistTemplateStep" s WHERE s."template_id" = p_template_id;
+  RETURN checklist_id;
+END;
+$$;
+
 -- Add a copy of a template to a session, owned by p_owner_id, with every
 -- step assigned to the owner. Leads and admins. Returns the checklist's id.
 CREATE OR REPLACE FUNCTION public.workshop_add_checklist("p_session_id" uuid, "p_template_id" uuid, "p_owner_id" uuid)
@@ -3272,13 +3323,13 @@ CREATE OR REPLACE FUNCTION public.workshop_add_checklist("p_session_id" uuid, "p
     AS $$
 DECLARE
   template public."WorkshopChecklistTemplate";
-  checklist_id uuid;
-  next_order double precision;
+  session_kind text;
 BEGIN
   IF public.workshop_role() NOT IN ('lead', 'admin') THEN
     RAISE EXCEPTION 'Only leads and admins add checklists to sessions' USING ERRCODE = '42501';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public."WorkshopSession" WHERE "id" = p_session_id) THEN
+  SELECT "kind" INTO session_kind FROM public."WorkshopSession" WHERE "id" = p_session_id;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'No such session';
   END IF;
   SELECT * INTO template FROM public."WorkshopChecklistTemplate" WHERE "id" = p_template_id;
@@ -3288,6 +3339,9 @@ BEGIN
   IF template."archived" THEN
     RAISE EXCEPTION 'That checklist is archived';
   END IF;
+  IF template."every_shop_session" AND session_kind <> 'shop' THEN
+    RAISE EXCEPTION 'That checklist is only for shop sessions';
+  END IF;
   IF p_owner_id IS NULL THEN
     RAISE EXCEPTION 'Pick an owner for the checklist';
   END IF;
@@ -3295,16 +3349,105 @@ BEGIN
     RAISE EXCEPTION 'The owner has to be a Workshop member';
   END IF;
 
-  SELECT COALESCE(max("sort_order"), 0) + 1 INTO next_order FROM public."WorkshopChecklist" WHERE "session_id" = p_session_id;
-  INSERT INTO public."WorkshopChecklist" ("template_id", "session_id", "name", "description", "owner_id", "sort_order", "created_by")
-    VALUES (template."id", p_session_id, template."name", template."description", p_owner_id, next_order, auth.uid())
-    RETURNING "id" INTO checklist_id;
-  INSERT INTO public."WorkshopChecklistStep" ("checklist_id", "title", "details", "sort_order", "assignee_id")
-    SELECT checklist_id, s."title", s."details", s."sort_order", p_owner_id
-    FROM public."WorkshopChecklistTemplateStep" s WHERE s."template_id" = template."id";
-  RETURN checklist_id;
+  IF template."every_shop_session" THEN
+    INSERT INTO public."WorkshopSessionAutoChecklist" ("session_id", "template_id") VALUES (p_session_id, p_template_id) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN public.workshop_copy_checklist(p_session_id, p_template_id, p_owner_id, auth.uid());
 END;
 $$;
+
+-- Put the every-shop-session checklists on a session, if it's the shop
+-- session happening now or the next one (the one My tasks shows), or one that
+-- ended in the last day (so a late one can still be closed up). Anyone with
+-- access triggers it by looking at the session. Returns how many were added.
+CREATE OR REPLACE FUNCTION public.workshop_add_auto_checklists("p_session_id" uuid) RETURNS integer
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+DECLARE
+  this_session public."WorkshopSession";
+  auto_template uuid;
+  new_owner uuid;
+  added integer := 0;
+BEGIN
+  IF NOT public.has_app_access('workshop') THEN
+    RAISE EXCEPTION 'Workshop access is required' USING ERRCODE = '42501';
+  END IF;
+
+  -- Locked, so two people opening the session at once add them only once.
+  SELECT * INTO this_session FROM public."WorkshopSession" WHERE "id" = p_session_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'No such session';
+  END IF;
+  IF this_session."kind" <> 'shop' OR this_session."ends_at" < now() - interval '1 day' THEN
+    RETURN 0;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public."WorkshopSession" s
+    WHERE s."kind" = 'shop' AND s."ends_at" > now() AND s."starts_at" < this_session."starts_at"
+  ) THEN
+    RETURN 0;
+  END IF;
+
+  IF public.workshop_can_do_checklists(this_session."shop_boss") THEN
+    new_owner := this_session."shop_boss";
+  END IF;
+
+  FOR auto_template IN
+    SELECT t."id" FROM public."WorkshopChecklistTemplate" t WHERE t."every_shop_session" AND NOT t."archived" ORDER BY t."name"
+  LOOP
+    INSERT INTO public."WorkshopSessionAutoChecklist" VALUES (p_session_id, auto_template) ON CONFLICT DO NOTHING;
+    -- Added before (a lead may have taken it off since), or by hand.
+    CONTINUE WHEN NOT FOUND;
+    CONTINUE WHEN EXISTS (SELECT 1 FROM public."WorkshopChecklist" c WHERE c."session_id" = p_session_id AND c."template_id" = auto_template);
+    PERFORM public.workshop_copy_checklist(p_session_id, auto_template, new_owner, NULL);
+    added := added + 1;
+  END LOOP;
+  RETURN added;
+END;
+$$;
+
+-- When a session's shop boss changes, its every-shop-session checklists go
+-- to the new one, unless a lead gave them to someone else. (Steps follow
+-- through workshop_checklist_owner_changed.)
+CREATE OR REPLACE FUNCTION public.workshop_session_boss_changed() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+BEGIN
+  IF public.workshop_can_do_checklists(NEW."shop_boss") THEN
+    UPDATE public."WorkshopChecklist" c SET "owner_id" = NEW."shop_boss"
+      FROM public."WorkshopSessionAutoChecklist" a
+      WHERE c."session_id" = NEW."id" AND a."session_id" = NEW."id" AND a."template_id" = c."template_id"
+        AND c."signed_off_at" IS NULL AND (c."owner_id" IS NULL OR c."owner_id" = OLD."shop_boss");
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+-- A session that turns into driver practice loses its every-shop-session
+-- checklists, unless someone has started on them. They come back if it turns
+-- into a shop session again.
+CREATE OR REPLACE FUNCTION public.workshop_session_not_shop() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+BEGIN
+  DELETE FROM public."WorkshopChecklist" c
+    USING public."WorkshopSessionAutoChecklist" a
+    WHERE c."session_id" = NEW."id" AND a."session_id" = NEW."id" AND a."template_id" = c."template_id"
+      AND NOT EXISTS (SELECT 1 FROM public."WorkshopChecklistStep" s WHERE s."checklist_id" = c."id" AND s."completed_at" IS NOT NULL);
+  DELETE FROM public."WorkshopSessionAutoChecklist" WHERE "session_id" = NEW."id";
+  RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER "workshop_session_boss_changed" AFTER UPDATE OF "shop_boss" ON public."WorkshopSession"
+    FOR EACH ROW WHEN (NEW."shop_boss" IS DISTINCT FROM OLD."shop_boss")
+    EXECUTE FUNCTION public.workshop_session_boss_changed();
+CREATE TRIGGER "workshop_session_not_shop" AFTER UPDATE OF "kind" ON public."WorkshopSession"
+    FOR EACH ROW WHEN (OLD."kind" = 'shop' AND NEW."kind" <> 'shop')
+    EXECUTE FUNCTION public.workshop_session_not_shop();
 
 -- Who may change a checklist on a session:
 -- * Leads and admins change its owner (to another member). Steps that were
@@ -3424,6 +3567,8 @@ BEGIN
 
   NEW."id" := OLD."id";
   NEW."checklist_id" := OLD."checklist_id";
+  NEW."section" := OLD."section";
+  NEW."subsection" := OLD."subsection";
   NEW."title" := OLD."title";
   NEW."details" := OLD."details";
   NEW."sort_order" := OLD."sort_order";
@@ -3471,12 +3616,24 @@ CREATE TRIGGER "enforce_workshop_checklist_step" BEFORE UPDATE ON public."Worksh
 
 REVOKE ALL ON FUNCTION public.workshop_can_do_checklists(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.workshop_can_do_checklists(uuid) TO authenticated, service_role;
-REVOKE ALL ON FUNCTION public.workshop_save_checklist_template(uuid, text, text, jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.workshop_save_checklist_template(uuid, text, text, jsonb) FROM anon;
-GRANT EXECUTE ON FUNCTION public.workshop_save_checklist_template(uuid, text, text, jsonb) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.workshop_save_checklist_template(uuid, text, text, jsonb, boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.workshop_save_checklist_template(uuid, text, text, jsonb, boolean) FROM anon;
+GRANT EXECUTE ON FUNCTION public.workshop_save_checklist_template(uuid, text, text, jsonb, boolean) TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.workshop_add_checklist(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.workshop_add_checklist(uuid, uuid, uuid) FROM anon;
 GRANT EXECUTE ON FUNCTION public.workshop_add_checklist(uuid, uuid, uuid) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.workshop_add_auto_checklists(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.workshop_add_auto_checklists(uuid) FROM anon;
+GRANT EXECUTE ON FUNCTION public.workshop_add_auto_checklists(uuid) TO authenticated, service_role;
+-- Only for the functions above: it checks nothing itself.
+REVOKE ALL ON FUNCTION public.workshop_copy_checklist(uuid, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.workshop_session_boss_changed() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.workshop_session_not_shop() FROM PUBLIC;
+
+-- Read and written only by the functions above.
+ALTER TABLE public."WorkshopSessionAutoChecklist" ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public."WorkshopSessionAutoChecklist" FROM anon, authenticated;
+GRANT ALL ON public."WorkshopSessionAutoChecklist" TO service_role;
 
 ALTER TABLE public."WorkshopChecklistTemplate" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."WorkshopChecklistTemplateStep" ENABLE ROW LEVEL SECURITY;
