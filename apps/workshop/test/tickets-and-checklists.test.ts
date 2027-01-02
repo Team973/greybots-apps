@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fake } from '@testing/fake-supabase'
 import { addAutoChecklists, canAssign, canChangeOwner, canRemove, canTick, fetchComingChecklists, fetchSessionChecklists, openStepsFor, progress, saveTemplate, type FullChecklist } from '@/lib/checklists'
+import { applyBulk, bulkChange } from '@/lib/bulk'
 import { searchOptions } from '@/lib/search'
 import { groupSteps, moveRow, newRow, toRows, toSteps } from '@/lib/checklistSections'
 import { chartTickets } from '@/lib/dashboard'
@@ -76,6 +77,45 @@ describe('finding tickets', () => {
     expect(fake.requests[0].op('neq')).toEqual(['status', 'closed'])
     expect(fake.requests[1].op('eq')).toEqual(['status', 'closed'])
     expect(fake.requests[1].op('or')).toEqual(['owner_id.eq.u1,assignee_ids.cs.{u1}'])
+  })
+})
+
+describe('changing several tickets', () => {
+  const t = ticket({ milestone_id: 'm1', owner_id: 'ada', assignee_ids: ['ada'], component_ids: ['c1'] })
+
+  it('changes one thing, and only if it would', () => {
+    expect(bulkChange(t, 'milestone', 'm2')).toEqual({ milestone_id: 'm2' })
+    expect(bulkChange(t, 'milestone', '')).toEqual({ milestone_id: null })
+    expect(bulkChange(t, 'owner', 'ada')).toBeNull()
+    expect(bulkChange(t, 'addAssignee', 'bo')).toEqual({ assignee_ids: ['ada', 'bo'] })
+    expect(bulkChange(t, 'addAssignee', 'ada')).toBeNull()
+    expect(bulkChange(t, 'removeAssignee', 'ada')).toEqual({ assignee_ids: [] })
+    expect(bulkChange(t, 'addComponent', 'c2')).toEqual({ component_ids: ['c1', 'c2'] })
+    expect(bulkChange(t, 'removeComponent', 'c2')).toBeNull()
+    expect(bulkChange(t, 'due', '')).toBeNull()
+  })
+
+  it('moves tickets only to stages they can go to, and never closes them', () => {
+    expect(bulkChange(t, 'stage', 'in_progress')).toEqual({ status: 'in_progress' })
+    expect(bulkChange(t, 'stage', 'overdue')).toBeNull()
+    expect(bulkChange(t, 'stage', 'closed')).toBeNull()
+  })
+
+  it('changes only the milestone of a closed one', () => {
+    const closed = { ...t, status: 'closed' as const }
+    expect(bulkChange(closed, 'milestone', 'm2')).toEqual({ milestone_id: 'm2' })
+    expect(bulkChange(closed, 'owner', 'bo')).toBeNull()
+    expect(bulkChange(closed, 'stage', 'open')).toBeNull()
+  })
+
+  it('starts from the tickets as they are now, a request per different change', async () => {
+    const now = [ticket({ id: 'a' }), ticket({ id: 'b' }), ticket({ id: 'c', assignee_ids: ['cy'] }), ticket({ id: 'd', assignee_ids: ['bo'] })]
+    fake.respond = (r) => ({ data: r.has('update') ? (r.op('in')![1] as string[]).map((id) => ({ id })) : now })
+    expect(await applyBulk(['a', 'b', 'c', 'd'], 'addAssignee', 'bo')).toHaveLength(3)
+    expect(fake.requests.filter((r) => r.has('update')).map((r) => [r.op('update')![0], r.op('in')![1]])).toEqual([
+      [{ assignee_ids: ['bo'] }, ['a', 'b']],
+      [{ assignee_ids: ['cy', 'bo'] }, ['c']]
+    ])
   })
 })
 
