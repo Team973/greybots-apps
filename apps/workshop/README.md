@@ -54,6 +54,19 @@ what will be accepted:
     signed-off checklist changes until they undo the sign-off.
   - Leads and admins take a checklist off a session, unless it's signed off.
     Observers can't own a checklist or be given a step.
+  - Steps can be under sections, and groups within them (Machines → Laser).
+- **Checklists on every shop session**
+  (`20270101120000_workshop_end_of_shop_checklist.sql`). Leads mark a template
+  as going on every shop session, never driver practice; the End of Shop
+  Checklist is one.
+  - The copy is made by `workshop_add_auto_checklists()` the first time anyone
+    opens My tasks or the session once it's the one happening now or next, not
+    when it's scheduled. So an edit to the template reaches every session
+    after that one.
+  - Its owner is the shop boss, and follows a change of shop boss unless a
+    lead gave it to someone else. With no shop boss, a lead picks an owner.
+  - If a lead takes it off a session it stays off. Changing the session to
+    driver practice takes it off too, unless someone has started on it.
 
 A repeating schedule is stored as a `WorkshopSessionSeries`, but its sessions
 are ordinary `WorkshopSession` rows made when the series is, so each can be

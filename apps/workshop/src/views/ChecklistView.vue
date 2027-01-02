@@ -19,6 +19,7 @@ import {
   type ChecklistStep,
   type FullChecklist
 } from '@/lib/checklists';
+import { groupSteps } from '@/lib/checklistSections';
 import { formatDay, formatSessionTime, formatTime } from '@/lib/dates';
 import { errorMessage } from '@/lib/db';
 import { useAuthStore } from '@/stores/auth-store';
@@ -60,6 +61,9 @@ watch(
 
 const actor = computed(() => ({ userId: auth.userId, isMember: auth.isMember, isLead: auth.isLead, isAdmin: auth.isAdmin }));
 const status = computed(() => (checklist.value ? progress(checklist.value) : { done: 0, total: 0, complete: false }));
+// The steps under their sections, and the groups within them.
+const sections = computed(() => groupSteps(checklist.value?.steps ?? []));
+const doneIn = (steps: ChecklistStep[]) => `${steps.filter((s) => s.completed_at).length} of ${steps.length}`;
 const runs = computed(() => !!checklist.value && runsChecklist(checklist.value, actor.value));
 const assignable = computed(() => !!checklist.value && canAssign(checklist.value, actor.value));
 
@@ -150,6 +154,10 @@ async function remove() {
           </template>
         </div>
 
+        <p v-if="!checklist.owner_id && !checklist.signed_off_at" class="hint">
+          Nobody runs this checklist yet. A lead picks its owner here{{ checklist.created_by ? '' : ", or sets the session's shop boss" }}.
+        </p>
+
         <div v-if="checklist.signed_off_at" class="signed-off">
           <span>
             ✓ Signed off by <strong>{{ directory.personName(checklist.signed_off_by) }}</strong> ·
@@ -164,50 +172,58 @@ async function remove() {
         <p v-else-if="status.complete" class="muted">Every step is done; waiting for {{ directory.personName(checklist.owner_id) }} or an admin to sign it off.</p>
       </section>
 
-      <section class="panel">
-        <h2>Steps</h2>
-        <ul class="steps">
-          <li v-for="step in checklist.steps" :key="step.id" :class="{ done: !!step.completed_at, mine: step.assignee_id === auth.userId }">
-            <label class="tick">
-              <input
-                type="checkbox"
-                :checked="!!step.completed_at"
-                :disabled="busy || !canTick(checklist, step, actor)"
-                :aria-label="`${step.completed_at ? 'Untick' : 'Tick off'} ${step.title}`"
-                @change="tick(step)"
-              />
-            </label>
-            <div class="step-main">
-              <span class="step-title">{{ step.title }}</span>
-              <span v-if="step.details" class="details muted">{{ step.details }}</span>
-              <span v-if="step.completed_at" class="done-by">{{ doneText(step) }}</span>
-            </div>
-            <div class="assignee">
-              <template v-if="assigning === step.id">
-                <PersonSearch
-                  members-only
-                  autofocus
-                  label="Assign to"
-                  placeholder="Type a name…"
-                  :exclude="step.assignee_id ? [step.assignee_id] : []"
-                  @pick="(id) => ((assigning = null), assign(step, id))"
-                  @keydown.esc="assigning = null"
-                  @focusout="assigning = null"
+      <section v-for="(section, index) in sections" :key="index" class="panel">
+        <div class="panel-header">
+          <h2>{{ section.section || 'Steps' }}</h2>
+          <span v-if="sections.length > 1" class="muted">{{ doneIn(section.steps) }} done</span>
+        </div>
+        <template v-for="(group, groupIndex) in section.groups" :key="groupIndex">
+          <h3 v-if="group.subsection" class="group">
+            {{ group.subsection }} <span class="muted">{{ doneIn(group.steps) }}</span>
+          </h3>
+          <ul class="steps">
+            <li v-for="step in group.steps" :key="step.id" :class="{ done: !!step.completed_at, mine: step.assignee_id === auth.userId }">
+              <label class="tick">
+                <input
+                  type="checkbox"
+                  :checked="!!step.completed_at"
+                  :disabled="busy || !canTick(checklist, step, actor)"
+                  :aria-label="`${step.completed_at ? 'Untick' : 'Tick off'} ${step.title}`"
+                  @change="tick(step)"
                 />
-              </template>
-              <button
-                v-else-if="assignable && !step.completed_at"
-                class="chip person"
-                :disabled="busy"
-                :title="`Assigned to ${directory.personName(step.assignee_id)}; click to change`"
-                @click="assigning = step.id"
-              >
-                {{ directory.personName(step.assignee_id) }} ▾
-              </button>
-              <span v-else class="chip person" :title="`Assigned to ${directory.personName(step.assignee_id)}`">{{ directory.personName(step.assignee_id) }}</span>
-            </div>
-          </li>
-        </ul>
+              </label>
+              <div class="step-main">
+                <span class="step-title">{{ step.title }}</span>
+                <span v-if="step.details" class="details muted">{{ step.details }}</span>
+                <span v-if="step.completed_at" class="done-by">{{ doneText(step) }}</span>
+              </div>
+              <div class="assignee">
+                <template v-if="assigning === step.id">
+                  <PersonSearch
+                    members-only
+                    autofocus
+                    label="Assign to"
+                    placeholder="Type a name…"
+                    :exclude="step.assignee_id ? [step.assignee_id] : []"
+                    @pick="(id) => ((assigning = null), assign(step, id))"
+                    @keydown.esc="assigning = null"
+                    @focusout="assigning = null"
+                  />
+                </template>
+                <button
+                  v-else-if="assignable && !step.completed_at"
+                  class="chip person"
+                  :disabled="busy"
+                  :title="`Assigned to ${directory.personName(step.assignee_id)}; click to change`"
+                  @click="assigning = step.id"
+                >
+                  {{ directory.personName(step.assignee_id) }} ▾
+                </button>
+                <span v-else class="chip person" :title="`Assigned to ${directory.personName(step.assignee_id)}`">{{ directory.personName(step.assignee_id) }}</span>
+              </div>
+            </li>
+          </ul>
+        </template>
       </section>
 
       <div v-if="canRemove(checklist, actor)" class="remove">
@@ -248,6 +264,16 @@ async function remove() {
 
 .signed-off {
   color: var(--stage-in_progress);
+}
+
+.group {
+  margin: 8px 0 0;
+  font-size: 1rem;
+}
+
+.group .muted {
+  font-size: 0.85rem;
+  font-weight: 400;
 }
 
 .steps {

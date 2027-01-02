@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fake } from '@testing/fake-supabase'
-import { canAssign, canChangeOwner, canRemove, canTick, openStepsFor, progress, saveTemplate, type FullChecklist } from '@/lib/checklists'
+import { addAutoChecklists, canAssign, canChangeOwner, canRemove, canTick, fetchComingChecklists, fetchSessionChecklists, openStepsFor, progress, saveTemplate, type FullChecklist } from '@/lib/checklists'
+import { groupSteps, moveRow, newRow, toRows, toSteps } from '@/lib/checklistSections'
 import { chartTickets } from '@/lib/dashboard'
 import { boardOrder, createTicket, fetchTickets, isOverdue, stageChoicesFor, statusText, ticketMatches, updateTicketFields } from '@/lib/tickets'
-import { ticket } from './factories'
+import { session, ticket } from './factories'
 
 beforeEach(() => vi.useFakeTimers({ now: new Date('2026-10-14T12:00:00-07:00'), toFake: ['Date'] }))
 
@@ -129,11 +130,86 @@ describe('checklists', () => {
   })
 
   it('cleans up a template before saving, and refuses a bad one', async () => {
-    const blank = { title: ' ', details: '' }
-    await saveTemplate(null, ' Teardown ', '', [{ title: ' Lock up ', details: '' }, blank])
-    expect(fake.requests[0]).toMatchObject({ kind: 'rpc', args: { p_id: null, p_name: 'Teardown', p_steps: [{ title: 'Lock up', details: '' }] } })
-    await expect(saveTemplate(null, '', '', [{ title: 'a', details: '' }])).rejects.toThrow('name')
-    await expect(saveTemplate(null, 'A', '', [blank])).rejects.toThrow('at least one step')
-    await expect(saveTemplate(null, 'A', '', [{ title: '', details: 'x' }])).rejects.toThrow('needs a title')
+    const draft = (title: string, details = '') => ({ section: 'Lock Up', subsection: '', title, details })
+    await saveTemplate(null, ' Teardown ', '', [draft(' Lock up '), draft(' ')])
+    expect(fake.requests[0]).toMatchObject({ kind: 'rpc', args: { p_id: null, p_name: 'Teardown', p_steps: [draft('Lock up')], p_every_shop_session: null } })
+    await expect(saveTemplate(null, '', '', [draft('a')])).rejects.toThrow('name')
+    await expect(saveTemplate(null, 'A', '', [draft(' ')])).rejects.toThrow('at least one step')
+    await expect(saveTemplate(null, 'A', '', [draft('', 'x')])).rejects.toThrow('needs a title')
+  })
+})
+
+describe('checklist sections', () => {
+  const step = (section: string, subsection: string, title: string) => ({ section, subsection, title, details: '' })
+  const steps = [step('Machines', 'Mill', 'VFD off'), step('Machines', 'Mill', 'Clean'), step('Machines', 'Laser', 'Vent off'), step('War Room', '', 'A/C off')]
+  const titles = (rows: { title: string }[] | null) => rows?.map((r) => r.title)
+
+  it('shows steps under their section and group', () => {
+    expect(groupSteps(steps).map((s) => [s.section, s.steps.length, s.groups.map((g) => [g.subsection, g.steps.length])])).toEqual([
+      ['Machines', 3, [['Mill', 2], ['Laser', 1]]],
+      ['War Room', 1, [['', 1]]]
+    ])
+    // Steps saved before there were sections.
+    expect(groupSteps([{ title: 'a' }, { title: 'b' }] as any[])).toHaveLength(1)
+  })
+
+  it('edits them as rows, and back', () => {
+    const rows = toRows(steps)
+    expect(titles(rows)).toEqual(['Machines', 'Mill', 'VFD off', 'Clean', 'Laser', 'Vent off', 'War Room', 'A/C off'])
+    expect(toSteps(rows)).toEqual(steps)
+    expect(toSteps([...rows, newRow('section'), newRow('step')])).toEqual(steps)
+  })
+
+  it('refuses headings that would be lost', () => {
+    expect(() => toSteps([newRow('section', 'Empty'), newRow('section', 'B'), newRow('step', 'b')])).toThrow('“Empty” has no steps')
+    expect(() => toSteps([newRow('subsection'), newRow('step', 'b')])).toThrow('Every group needs a name.')
+  })
+
+  it('moves a heading with its steps, and a step past a heading', () => {
+    const rows = toRows(steps)
+    expect(titles(moveRow(rows, 0, 1))).toEqual(['War Room', 'A/C off', 'Machines', 'Mill', 'VFD off', 'Clean', 'Laser', 'Vent off'])
+    expect(moveRow(rows, 6, -1)).toEqual(moveRow(rows, 0, 1))
+    expect(titles(moveRow(rows, 4, -1))).toEqual(['Machines', 'Laser', 'Vent off', 'Mill', 'VFD off', 'Clean', 'War Room', 'A/C off'])
+    expect(moveRow(rows, 1, 1)).toEqual(moveRow(rows, 4, -1))
+    expect(titles(moveRow(rows, 3, 1))).toEqual(['Machines', 'Mill', 'VFD off', 'Laser', 'Clean', 'Vent off', 'War Room', 'A/C off'])
+    // Nowhere to go: the ends, and a group out of its section.
+    expect([moveRow(rows, 0, -1), moveRow(rows, 6, 1), moveRow(rows, 7, 1), moveRow(rows, 1, -1), moveRow(rows, 4, 1)]).toEqual([null, null, null, null, null])
+  })
+})
+
+describe('checklists on every shop session', () => {
+  const today = session('2026-10-14T17:00:00-07:00')
+  const practice = session('2026-10-14T17:00:00-07:00', { kind: 'driver_practice' })
+
+  it('asks for them on shop sessions only, and not long-past ones', async () => {
+    await addAutoChecklists(practice)
+    await addAutoChecklists(session('2026-10-10T17:00:00-07:00'))
+    expect(fake.requests).toHaveLength(0)
+    await addAutoChecklists(today)
+    expect(fake.requests[0]).toMatchObject({ name: 'workshop_add_auto_checklists', args: { p_session_id: today.id } })
+  })
+
+  it('works before the migration is applied', async () => {
+    fake.respond = () => ({ error: { message: 'no function', code: 'PGRST202' } })
+    expect(await addAutoChecklists(today)).toBe(0)
+    fake.respond = () => ({ error: { message: 'broken' } })
+    await expect(addAutoChecklists(today)).rejects.toThrow('broken')
+  })
+
+  it('says which ones a later session will get', async () => {
+    const templates = [{ id: 'a', every_shop_session: true, archived: false }, { id: 'b', every_shop_session: false, archived: false }, { id: 'c', every_shop_session: true, archived: true }]
+    fake.respond = (r) => ({ data: r.name === 'WorkshopSession' ? today : templates })
+    expect((await fetchComingChecklists(session('2026-10-20T17:00:00-07:00'))).map((t) => t.id)).toEqual(['a'])
+    expect(await fetchComingChecklists(today)).toEqual([])
+    expect(await fetchComingChecklists({ ...practice, id: 'p' })).toEqual([])
+  })
+
+  it('reads every step, past the 1000 the database returns at once', async () => {
+    fake.respond = (r) => {
+      if (r.name === 'WorkshopChecklist') return { data: [{ id: 'c' }] }
+      const [from, to] = r.op('range') as number[]
+      return { data: Array.from({ length: 1500 }, (_, i) => ({ id: i, checklist_id: 'c' })).slice(from, to + 1) }
+    }
+    expect((await fetchSessionChecklists('s'))[0].steps).toHaveLength(1500)
   })
 })
