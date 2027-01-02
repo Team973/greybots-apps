@@ -61,7 +61,7 @@ const steps = (template: ChecklistTemplate) => {
       <h1>Checklists</h1>
       <RouterLink v-if="auth.isMember" to="/checklists/templates/new" class="button primary">New checklist</RouterLink>
       <p class="hint">
-        Lists of steps the team keeps, separate from tickets. Leads add one to a shop session (on the session's page) with an owner, who hands its steps out; steps are
+        Lists of steps the team keeps, separate from tickets. Leads add one to a shop session (on the session's page) with an owner, who hands its steps out (some go on every shop session by themselves, owned by the shop boss); steps are
         done in any order, and the owner or an admin signs it off once they all are.
       </p>
     </header>
@@ -88,6 +88,7 @@ const steps = (template: ChecklistTemplate) => {
           <li v-for="template in active" :key="template.id">
             <RouterLink :to="`/checklists/templates/${template.id}`" class="name">{{ template.name }}</RouterLink>
             <span class="muted">{{ steps(template) }}</span>
+            <span v-if="template.every_shop_session" class="chip" title="Added to each shop session by itself, owned by the shop boss">Every shop session</span>
             <span v-if="template.description" class="description muted">{{ template.description }}</span>
             <button v-if="auth.isMember" class="button small archive" :disabled="busy" @click="archive(template, true)">Archive</button>
           </li>

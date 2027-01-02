@@ -5,10 +5,11 @@ import AppDialog from '@greybots/common/components/AppDialog.vue';
 import PeoplePicker from './PeoplePicker.vue';
 import { addChecklist, fetchTemplates, type ChecklistTemplate } from '@/lib/checklists';
 import { errorMessage } from '@/lib/db';
+import type { SessionKind } from '@/lib/sessions';
 
 // Leads and admins: add a copy of a checklist template to a session, with an
 // owner (every step starts out assigned to them).
-const props = defineProps<{ open: boolean; sessionId: string }>();
+const props = defineProps<{ open: boolean; sessionId: string; kind: SessionKind }>();
 const emit = defineEmits<{ close: []; added: [id: string] }>();
 
 const templates = ref<ChecklistTemplate[]>([]);
@@ -17,7 +18,8 @@ const ownerIds = ref<string[]>([]);
 const error = ref('');
 const busy = ref(false);
 
-const active = computed(() => templates.value.filter((t) => !t.archived));
+// The ones for every shop session are only for shop sessions.
+const active = computed(() => templates.value.filter((t) => !t.archived && (props.kind === 'shop' || !t.every_shop_session)));
 
 watch(
   () => props.open,

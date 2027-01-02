@@ -5,7 +5,7 @@ import ChecklistRow from '@/components/ChecklistRow.vue';
 import EventCountdown from '@/components/EventCountdown.vue';
 import NewTicketDialog from '@/components/NewTicketDialog.vue';
 import TicketRow from '@/components/TicketRow.vue';
-import { fetchMyChecklists, fetchSessionChecklists, openStepsFor, type FullChecklist } from '@/lib/checklists';
+import { addAutoChecklists, fetchMyChecklists, fetchSessionChecklists, openStepsFor, type FullChecklist } from '@/lib/checklists';
 import { errorMessage } from '@/lib/db';
 import { formatSessionTime } from '@/lib/dates';
 import { fetchNextSession, fetchPlan, seedPlan, type Session } from '@/lib/sessions';
@@ -53,6 +53,7 @@ async function load() {
       // The first look at a session starts its plan from the last one's
       // unfinished tickets.
       if (!next.plan_seeded) await seedPlan(next.id).catch(() => 0);
+      await addAutoChecklists(next).catch(() => 0);
       const plan = await fetchPlan(next.id);
       const order = new Map(plan.map((p) => [p.ticket_id, p.sort_order]));
       planTickets.value = (await fetchTicketsByIds(plan.map((p) => p.ticket_id))).sort((a, b) => order.get(a.id)! - order.get(b.id)!);

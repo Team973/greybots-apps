@@ -8,7 +8,7 @@ import EditableField from '@/components/EditableField.vue';
 import NewTicketDialog from '@/components/NewTicketDialog.vue';
 import PeoplePicker from '@/components/PeoplePicker.vue';
 import KanbanBoard from '@/components/KanbanBoard.vue';
-import { fetchSessionChecklists, type FullChecklist } from '@/lib/checklists';
+import { addAutoChecklists, fetchComingChecklists, fetchSessionChecklists, type ChecklistTemplate, type FullChecklist } from '@/lib/checklists';
 import { errorMessage } from '@/lib/db';
 import { formatSessionTime } from '@/lib/dates';
 import {
@@ -35,7 +35,8 @@ import { useDirectoryStore } from '@/stores/directory-store';
 // the first time anyone opens it), and leads and admins add, remove, and
 // reorder from there, like planning a one-session sprint. Cards keep the
 // plan's order within each column. Leads also add checklists to it
-// (copies of the team's checklist templates, each with an owner). The
+// (copies of the team's checklist templates, each with an owner), and some,
+// like the End of Shop Checklist, go on every shop session by themselves. The
 // session's details sit in a sidebar, like a ticket's: leads click the shop
 // boss to change it, and the change saves straight away.
 const auth = useAuthStore();
@@ -47,6 +48,7 @@ const neighbors = ref<{ previous: Session | null; next: Session | null }>({ prev
 const plan = ref<PlanItem[]>([]);
 const tickets = ref<Map<string, Ticket>>(new Map());
 const checklists = ref<FullChecklist[]>([]);
+const comingChecklists = ref<ChecklistTemplate[]>([]);
 const loaded = ref(false);
 const error = ref('');
 const notice = ref('');
@@ -66,6 +68,7 @@ async function load() {
     }
     session.value = found;
     if (found) {
+      await addAutoChecklists(found);
       neighbors.value = await fetchNeighbors(found);
       await loadPlan();
     }
@@ -78,9 +81,11 @@ async function load() {
 
 async function loadPlan() {
   if (!session.value) return;
-  const [items, lists] = await Promise.all([fetchPlan(session.value.id), fetchSessionChecklists(session.value.id)]);
+  const [items, lists, coming] = await Promise.all([fetchPlan(session.value.id), fetchSessionChecklists(session.value.id), fetchComingChecklists(session.value)]);
   plan.value = items;
   checklists.value = lists;
+  // (A lead may have added one early.)
+  comingChecklists.value = coming.filter((t) => !lists.some((c) => c.template_id === t.id));
   const found = await fetchTicketsByIds(plan.value.map((p) => p.ticket_id));
   tickets.value = new Map(found.map((t) => [t.id, t]));
 }
@@ -192,7 +197,11 @@ async function saveBoss(ids: string[]) {
   savingBoss.value = true;
   try {
     await updateSession(current.id, { shop_boss });
-    if (session.value?.id === current.id) session.value = { ...session.value, shop_boss };
+    if (session.value?.id === current.id) {
+      session.value = { ...session.value, shop_boss };
+      // The new shop boss takes over the checklists that are theirs.
+      checklists.value = await fetchSessionChecklists(current.id);
+    }
   } catch (e) {
     error.value = errorMessage(e);
   } finally {
@@ -263,7 +272,7 @@ function onCreated(ticket: Ticket) {
             </p>
           </section>
 
-          <section v-if="checklists.length || auth.isLead" class="panel">
+          <section v-if="checklists.length || comingChecklists.length || auth.isLead" class="panel">
             <div class="panel-header">
               <h2>Checklists</h2>
               <span v-if="checklists.length" class="muted">{{ signedOffCount }} of {{ checklists.length }} signed off</span>
@@ -274,7 +283,10 @@ function onCreated(ticket: Ticket) {
             <ul v-if="checklists.length" class="ticket-list">
               <ChecklistRow v-for="checklist in checklists" :key="checklist.id" :checklist="checklist" />
             </ul>
-            <p v-else class="empty">No checklists on this session. Add one of the team's checklists, with an owner who hands out its steps.</p>
+            <p v-for="template in comingChecklists" :key="template.id" class="hint">
+              <RouterLink :to="`/checklists/templates/${template.id}`">{{ template.name }}</RouterLink> is added by itself once this is the next shop session.
+            </p>
+            <p v-if="!checklists.length && !comingChecklists.length" class="empty">No checklists on this session. Add one of the team's checklists, with an owner who hands out its steps.</p>
           </section>
         </template>
       </div>
@@ -343,7 +355,7 @@ function onCreated(ticket: Ticket) {
     </AppDialog>
 
     <NewTicketDialog :open="creating" @close="creating = false" @created="onCreated" />
-    <AddChecklistDialog v-if="session" :open="addingChecklist" :session-id="session.id" @close="addingChecklist = false" @added="act(async () => {})" />
+    <AddChecklistDialog v-if="session" :open="addingChecklist" :session-id="session.id" :kind="session.kind ?? 'shop'" @close="addingChecklist = false" @added="act(async () => {})" />
   </div>
 </template>
 

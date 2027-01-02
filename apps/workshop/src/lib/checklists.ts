@@ -1,6 +1,6 @@
 import { supabase } from '@greybots/common/supabase/client';
 import { check, unwrap } from './db';
-import type { Session } from './sessions';
+import { fetchNextSession, type Session } from './sessions';
 
 // Checklists: lists of steps the team keeps as templates (pre-match checks,
 // end-of-night teardown...), separate from tickets. Leads and admins add a
@@ -8,7 +8,13 @@ import type { Session } from './sessions';
 // to the owner, who can hand them to others. Steps are done in any order, and
 // once they all are, the owner or an admin signs the checklist off.
 //
-// The rules live in the database (20261117120000_workshop_checklists.sql);
+// Steps can be under sections, and groups within them (see
+// checklistSections.ts). Some templates, like the End of Shop Checklist, go on
+// every shop session (not driver practice) by themselves, owned by the shop
+// boss.
+//
+// The rules live in the database (20261117120000_workshop_checklists.sql and
+// 20270101120000_workshop_end_of_shop_checklist.sql);
 // the helpers here mirror them so the pages only offer what will be accepted.
 
 export interface ChecklistTemplate {
@@ -16,6 +22,8 @@ export interface ChecklistTemplate {
     name: string;
     description: string;
     archived: boolean;
+    // Added to each shop session by itself. Leads and admins set it.
+    every_shop_session: boolean;
     created_at: string;
     created_by: string | null;
     updated_at: string;
@@ -25,6 +33,8 @@ export interface ChecklistTemplate {
 export interface TemplateStep {
     id: string;
     template_id: string;
+    section: string;
+    subsection: string;
     title: string;
     details: string;
     sort_order: number;
@@ -32,6 +42,8 @@ export interface TemplateStep {
 
 // A step being written in the template editor.
 export interface StepDraft {
+    section: string;
+    subsection: string;
     title: string;
     details: string;
 }
@@ -53,6 +65,8 @@ export interface Checklist {
 export interface ChecklistStep {
     id: string;
     checklist_id: string;
+    section: string;
+    subsection: string;
     title: string;
     details: string;
     sort_order: number;
@@ -66,6 +80,18 @@ export interface ChecklistStep {
 export interface FullChecklist extends Checklist {
     steps: ChecklistStep[];
     session?: Session | null;
+}
+
+// Every row of a query, a page at a time: the database returns at most 1000
+// rows per request, and a few long checklists have more steps than that.
+const pageSize = 1000;
+async function fetchAllRows<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+    const rows: T[] = [];
+    for (;;) {
+        const next = unwrap(await page(rows.length, rows.length + pageSize - 1)) as T[];
+        rows.push(...next);
+        if (next.length < pageSize) return rows;
+    }
 }
 
 // --- Templates ---
@@ -85,21 +111,28 @@ export async function fetchTemplate(id: string): Promise<{ template: ChecklistTe
 
 // How many steps each template has, for the list.
 export async function fetchTemplateStepCounts(): Promise<Map<string, number>> {
-    const rows = unwrap(await supabase.from('WorkshopChecklistTemplateStep').select('template_id')) as { template_id: string }[];
+    const rows = await fetchAllRows<{ template_id: string }>((from, to) => supabase.from('WorkshopChecklistTemplateStep').select('template_id').order('id').range(from, to));
     const counts = new Map<string, number>();
     for (const row of rows) counts.set(row.template_id, (counts.get(row.template_id) ?? 0) + 1);
     return counts;
 }
 
 // Create a template (no id) or replace an existing one's name, description,
-// and steps, all at once. Returns its id.
-export async function saveTemplate(id: string | null, name: string, description: string, steps: StepDraft[]): Promise<string> {
-    const cleaned = steps.map((s) => ({ title: s.title.trim(), details: s.details.trim() })).filter((s) => s.title || s.details);
+// and steps, all at once. Returns its id. Only leads and admins change
+// whether it goes on every shop session (null leaves that as it is).
+export async function saveTemplate(id: string | null, name: string, description: string, steps: StepDraft[], everyShopSession: boolean | null = null): Promise<string> {
+    const cleaned = steps.map((s) => ({ ...s, title: s.title.trim(), details: s.details.trim() })).filter((s) => s.title || s.details);
     if (!name.trim()) throw new Error('Give the checklist a name.');
     if (cleaned.length === 0) throw new Error('A checklist needs at least one step.');
     if (cleaned.some((s) => !s.title)) throw new Error('Every step needs a title.');
     return unwrap(
-        await supabase.rpc('workshop_save_checklist_template', { p_id: id, p_name: name.trim(), p_description: description.trim(), p_steps: cleaned })
+        await supabase.rpc('workshop_save_checklist_template', {
+            p_id: id,
+            p_name: name.trim(),
+            p_description: description.trim(),
+            p_steps: cleaned,
+            p_every_shop_session: everyShopSession
+        })
     ) as string;
 }
 
@@ -111,16 +144,10 @@ export async function setTemplateArchived(id: string, archived: boolean): Promis
 
 async function withSteps(checklists: Checklist[]): Promise<FullChecklist[]> {
     if (checklists.length === 0) return [];
-    const steps = unwrap(
-        await supabase
-            .from('WorkshopChecklistStep')
-            .select('*')
-            .in(
-                'checklist_id',
-                checklists.map((c) => c.id)
-            )
-            .order('sort_order')
-    ) as ChecklistStep[];
+    const ids = checklists.map((c) => c.id);
+    const steps = await fetchAllRows<ChecklistStep>((from, to) =>
+        supabase.from('WorkshopChecklistStep').select('*').in('checklist_id', ids).order('sort_order').order('id').range(from, to)
+    );
     return checklists.map((c) => ({ ...c, steps: steps.filter((s) => s.checklist_id === c.id) }));
 }
 
@@ -169,6 +196,25 @@ function sortBySession(checklists: FullChecklist[]): FullChecklist[] {
     return checklists.sort(
         (a, b) => (a.session?.starts_at ?? '').localeCompare(b.session?.starts_at ?? '') || a.sort_order - b.sort_order || a.name.localeCompare(b.name)
     );
+}
+
+// Put the every-shop-session checklists on a session, if they're due: it's the
+// shop session happening now or next (or just over), and hasn't had them yet.
+// Called whenever anyone looks at a session, like seedPlan. Returns how many
+// were added.
+export async function addAutoChecklists(session: Session): Promise<number> {
+    if ((session.kind ?? 'shop') !== 'shop' || Date.parse(session.ends_at) < Date.now() - 86_400_000) return 0;
+    const result = await supabase.rpc('workshop_add_auto_checklists', { p_session_id: session.id });
+    // The app can be newer than the database, until the migration is applied.
+    if (result.error?.code === 'PGRST202') return 0;
+    return unwrap(result) as number;
+}
+
+// The checklists a session will get by itself once it's the next one.
+export async function fetchComingChecklists(session: Session): Promise<ChecklistTemplate[]> {
+    if ((session.kind ?? 'shop') !== 'shop' || Date.parse(session.starts_at) <= Date.now()) return [];
+    const [next, templates] = await Promise.all([fetchNextSession(), fetchTemplates()]);
+    return !next || next.id === session.id ? [] : templates.filter((t) => t.every_shop_session && !t.archived);
 }
 
 // Leads and admins: add a copy of a template to a session.
