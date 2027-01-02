@@ -6,6 +6,7 @@ import ComponentChips from '@/components/ComponentChips.vue';
 import EditableField from '@/components/EditableField.vue';
 import NewTicketDialog from '@/components/NewTicketDialog.vue';
 import PeoplePicker from '@/components/PeoplePicker.vue';
+import SearchBox from '@/components/SearchBox.vue';
 import StageMenu from '@/components/StageMenu.vue';
 import { errorMessage, unwrap } from '@/lib/db';
 import { formatDate, formatSessionTime, formatTime } from '@/lib/dates';
@@ -238,7 +239,7 @@ async function reopen() {
 }
 
 const milestone = computed(() => directory.milestone(ticket.value?.milestone_id));
-const milestoneChoices = computed(() => directory.milestones.filter((m) => !m.closed_at || m.id === ticket.value?.milestone_id));
+const milestoneChoices = computed(() => [{ id: '', name: 'None' }, ...directory.milestones.filter((m) => !m.closed_at || m.id === ticket.value?.milestone_id)]);
 const when = (iso: string) => `${formatDate(iso)}, ${formatTime(iso)}`;
 </script>
 
@@ -425,10 +426,12 @@ const when = (iso: string) => `${formatDate(iso)}, ${formatTime(iso)}`;
                 <RouterLink v-if="milestone" :to="`/milestones/${milestone.id}`" @click.stop>{{ milestone.name }}</RouterLink>
                 <template v-else>None</template>
                 <template #editor>
-                  <select v-model="draft.milestone_id" class="control" aria-label="Milestone" @change="saveAndClose({ milestone_id: draft.milestone_id })">
-                    <option :value="null">None</option>
-                    <option v-for="m in milestoneChoices" :key="m.id" :value="m.id">{{ m.name }}</option>
-                  </select>
+                  <SearchBox
+                    label="Milestone"
+                    :options="milestoneChoices"
+                    :chosen="milestone?.name ?? 'None'"
+                    @pick="(id) => saveAndClose({ milestone_id: id || null })"
+                  />
                 </template>
               </EditableField>
             </dd>

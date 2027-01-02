@@ -6,6 +6,7 @@ import BurnupChart from '@/components/BurnupChart.vue';
 import ForecastSettingsFields from '@/components/ForecastSettingsFields.vue';
 import NewTicketDialog from '@/components/NewTicketDialog.vue';
 import KanbanBoard from '@/components/KanbanBoard.vue';
+import SearchBox from '@/components/SearchBox.vue';
 import { errorMessage } from '@/lib/db';
 import { formatDate } from '@/lib/dates';
 import { burnup, draftColumns, forecastDraft, forecastDraftProblem, milestoneProgress, type ForecastDraft } from '@/lib/milestones';
@@ -67,7 +68,8 @@ const allSelected = computed(() => open.value.length > 0 && open.value.every((t)
 function toggleAll() {
   selected.value = allSelected.value ? new Set() : new Set(open.value.map((t) => t.id));
 }
-const destinations = computed(() => directory.openMilestones.filter((m) => m.id !== milestone.value?.id));
+const destinations = computed(() => [...directory.openMilestones.filter((m) => m.id !== milestone.value?.id), { id: 'none', name: 'No milestone' }]);
+const destinationName = computed(() => destinations.value.find((d) => d.id === destination.value)?.name ?? '');
 async function moveSelected() {
   if (!selected.value.size || !destination.value) return;
   error.value = '';
@@ -172,11 +174,7 @@ const creating = ref(false);
         </div>
         <div v-if="auth.isLead && selected.size" class="move-bar">
           <span>{{ selected.size }} selected. Move to</span>
-          <select v-model="destination" class="control" aria-label="Move to milestone">
-            <option value="" disabled>Pick a milestone</option>
-            <option v-for="m in destinations" :key="m.id" :value="m.id">{{ m.name }}</option>
-            <option value="none">No milestone</option>
-          </select>
+          <SearchBox label="Move to milestone" placeholder="Pick a milestone" :options="destinations" :chosen="destinationName" @pick="destination = $event" />
           <button class="button small primary" :disabled="busy || !destination" @click="moveSelected">Move</button>
         </div>
         <p v-if="!loaded" class="empty">Loading…</p>
